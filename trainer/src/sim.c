@@ -34,14 +34,15 @@ void sim_reset(Sim *s, unsigned int *seed, float aim_dist_scale){
 }
 
 static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS]){
-    /* Quantized mouse/aim yaw bins: 0=hard_left,1=left,2=none,3=right,4=hard_right.
-     * Execution matches the client: the applied step is proportional to the
-     * actual angle to the opponent, capped by the bin magnitude (deadzone
-     * 1.5 deg), so nearly-aligned turns don't overshoot and oscillate. */
-    static const float k_turn_deg[ACT_TURN_N] = {-18.0f, -6.0f, 0.0f, 6.0f, 18.0f};
+    /* Quantized mouse/aim yaw bins (deg/tick): -36,-18,-9,-3,0,+3,+9,+18,+36,
+     * center index ACT_TURN_N/2 = 4. Execution matches the client: the applied
+     * step is proportional to the actual angle to the opponent, capped by the
+     * chosen bin magnitude (deadzone 1 deg), so nearly-aligned turns don't
+     * overshoot and oscillate, while large bins allow snap flicks. */
+    static const float k_turn_deg[ACT_TURN_N] = {-36.0f, -18.0f, -9.0f, -3.0f, 0.0f, 3.0f, 9.0f, 18.0f, 36.0f};
     int t = act[ACT_TURN];
-    if(t < 0) t = 2;
-    if(t >= ACT_TURN_N) t = 2;
+    if(t < 0) t = ACT_TURN_N/2;
+    if(t >= ACT_TURN_N) t = ACT_TURN_N/2;
     float bin_step = k_turn_deg[t];
     float cap = fabsf(bin_step);
     float step = bin_step;
@@ -58,7 +59,7 @@ static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS
             float rel_right = dx*rx0 + dz*rz0;
             float angle_deg = atan2f(rel_right, rel_fwd) * (180.0f/3.14159265f);
             if(fabsf(angle_deg) < 1.0f) step = 0.f;
-            else if(bin_step == 0.f) step = clampf(angle_deg, -6.f, 6.f);
+            else if(bin_step == 0.f) step = clampf(angle_deg, -k_turn_deg[ACT_TURN_N/2+1], k_turn_deg[ACT_TURN_N/2+1]); /* soft floor: smallest bin */
             else if((angle_deg > 0.f) == (bin_step > 0.f))
                 step = clampf(angle_deg, -cap, cap);
             else step = bin_step;
@@ -292,9 +293,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
             float bdot = (bx/db)*bfx + (bz/db)*bfz;
             ra += adot * REW_FACING_SCALE;
             rb += bdot * REW_FACING_SCALE;
-            /* Penalize spinning in place while far away (turn bin 2 = no turn) */
-            if(da > 4.0f && act_a[ACT_TURN] != 2 && fabsf(adot) < 0.3f) ra -= 0.005f;
-            if(db > 4.0f && act_b[ACT_TURN] != 2 && fabsf(bdot) < 0.3f) rb -= 0.005f;
+            /* Penalize spinning in place while far away (center turn bin = no turn) */
+            if(da > 4.0f && act_a[ACT_TURN] != ACT_TURN_N/2 && fabsf(adot) < 0.3f) ra -= 0.005f;
+            if(db > 4.0f && act_b[ACT_TURN] != ACT_TURN_N/2 && fabsf(bdot) < 0.3f) rb -= 0.005f;
         }
     }
 
@@ -323,7 +324,7 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
 
 void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
     for(int i=0;i<ACT_HEADS;i++) out[i]=0;
-    out[ACT_MOVE]=1; out[ACT_STRAFE]=1; out[ACT_TURN]=2; /* defaults: no turn */
+    out[ACT_MOVE]=1; out[ACT_STRAFE]=1; out[ACT_TURN]=ACT_TURN_N/2; /* defaults: no turn */
     const Fighter *self = (who==1)?&s->a:&s->b;
     const Fighter *opp  = (who==1)?&s->b:&s->a;
     float dx = opp->x - self->x;
@@ -332,13 +333,18 @@ void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
     float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
     float rx=fz, rz=-fx;
     float dot = 0.f; if(dist>1e-5f) dot = (dx/dist)*fx + (dz/dist)*fz;
-    /* turn toward target with magnitude: 0=hard_left,1=left,2=none,3=right,4=hard_right */
+    /* turn toward target with magnitude, 9 bins centered at ACT_TURN_N/2 */
     float right_dot = (dist>1e-5f)? (dx/dist)*rx + (dz/dist)*rz : 0.f;
-    if(right_dot > 0.35f) out[ACT_TURN]=4;
-    else if(right_dot > 0.08f) out[ACT_TURN]=3;
-    else if(right_dot < -0.35f) out[ACT_TURN]=0;
-    else if(right_dot < -0.08f) out[ACT_TURN]=1;
-    else out[ACT_TURN]=2;
+    int tc = ACT_TURN_N/2;
+    if(right_dot > 0.60f) out[ACT_TURN]=tc+4;
+    else if(right_dot > 0.35f) out[ACT_TURN]=tc+3;
+    else if(right_dot > 0.15f) out[ACT_TURN]=tc+2;
+    else if(right_dot > 0.03f) out[ACT_TURN]=tc+1;
+    else if(right_dot < -0.60f) out[ACT_TURN]=tc-4;
+    else if(right_dot < -0.35f) out[ACT_TURN]=tc-3;
+    else if(right_dot < -0.15f) out[ACT_TURN]=tc-2;
+    else if(right_dot < -0.03f) out[ACT_TURN]=tc-1;
+    else out[ACT_TURN]=tc;
 
     /* move: close distance if far, back up a bit if too close */
     if(dist > 2.8f) { out[ACT_MOVE]=2; out[ACT_SPRINT]=1; }

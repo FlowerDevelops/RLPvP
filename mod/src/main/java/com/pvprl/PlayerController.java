@@ -256,9 +256,9 @@ public final class PlayerController {
         // --- Aim (legit mouse look via Entity.turn, the function real mouse
         // movement ultimately calls; turn() scales inputs by 0.15 internally,
         // so pass degrees/0.15). Yaw step is proportional to the actual angle
-        // to the target, capped by the policy's chosen turn bin (0/6/18 deg):
+        // to the target, capped by the policy's chosen turn bin (3/9/18/36 deg):
         // full bins overshoot and oscillate (violent shaking) when nearly aligned.
-        int t = Math.max(0, Math.min(4, action.turn()));
+        int t = Math.max(0, Math.min(Spec.TURN_BINS_DEG.length - 1, action.turn()));
         double capDeg = Math.abs(Spec.TURN_BINS_DEG[t]);
         // Aim at the target's predicted position ~2 ticks ahead (input/network
         // latency), like a human leading a strafing opponent. Sim mirrors this.
@@ -286,7 +286,7 @@ public final class PlayerController {
             double angleDeg = Math.toDegrees(Math.atan2(relRight, relFwd)); // + = target to the right
             double binStep = Spec.TURN_BINS_DEG[t];
             if (Math.abs(angleDeg) < 1.0) yawStepDeg = 0.0;                    // precise deadzone
-            else if (binStep == 0.0) yawStepDeg = Math.max(-6.0, Math.min(6.0, angleDeg)); // soft floor: stay centered
+            else if (binStep == 0.0) { double floor = Spec.TURN_BINS_DEG[Spec.ACT_TURN_CENTER + 1]; yawStepDeg = Math.max(-floor, Math.min(floor, angleDeg)); } // soft floor: smallest bin, stay centered
             else if (Math.signum(angleDeg) == Math.signum(binStep))
                 yawStepDeg = Math.max(-capDeg, Math.min(capDeg, angleDeg));  // proportional, capped
             else yawStepDeg = binStep;                                        // policy wants to turn away: full bin
@@ -298,9 +298,11 @@ public final class PlayerController {
         double pitchDiff = desiredPitch - player.getXRot();
         double pitchStepDeg = Math.abs(pitchDiff) < 0.3 ? 0.0 : Math.max(-6.0, Math.min(6.0, pitchDiff));
         // Smooth the applied steps (EMA): greedy policy + noisy client obs
-        // otherwise flips direction each tick -> visible mouse jitter.
-        smoothYawStep += (yawStepDeg - smoothYawStep) * 0.45;
-        smoothPitchStep += (pitchStepDeg - smoothPitchStep) * 0.45;
+        // otherwise flips direction each tick -> visible mouse jitter. Kept
+        // light (0.7/0.6): the sim applies steps directly, and heavy smoothing
+        // made snap turns lag seconds behind strafing targets.
+        smoothYawStep += (yawStepDeg - smoothYawStep) * 0.7;
+        smoothPitchStep += (pitchStepDeg - smoothPitchStep) * 0.6;
         double appliedYaw = Math.abs(smoothYawStep) < 0.05 ? 0.0 : smoothYawStep;
         double appliedPitch = Math.abs(smoothPitchStep) < 0.05 ? 0.0 : smoothPitchStep;
         if (appliedYaw != 0.0 || appliedPitch != 0.0) {

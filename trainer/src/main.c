@@ -149,13 +149,25 @@ static void usage(const char *prog){
         prog,prog,prog,prog,prog);
 }
 
+/* Legacy 5-bin checkpoint layout, for the turn-head migration selftest. */
+typedef struct {
+    float w1[H1][OBS_DIM]; float b1[H1];
+    float w2[H2][H1]; float b2[H2];
+    float wm[ACT_MOVE_N][H2]; float bm[ACT_MOVE_N];
+    float ws[ACT_STRAFE_N][H2]; float bs[ACT_STRAFE_N];
+    float wt[5][H2]; float bt[5];
+    float wj[ACT_JUMP_N][H2]; float bj[ACT_JUMP_N];
+    float wsp[ACT_SPRINT_N][H2]; float bsp[ACT_SPRINT_N];
+    float wa[ACT_ATTACK_N][H2]; float ba[ACT_ATTACK_N];
+} OldActor5;
+
 /* Reward-check helpers: place a fighter exactly and build a no-move action. */
 static void rw_place(Fighter *f, float x, float z, float yaw, float hp){
     memset(f,0,sizeof(*f));
     f->x=x; f->z=z; f->yaw_deg=yaw; f->health=hp; f->on_ground=1;
 }
 static void rw_idle(int act[ACT_HEADS], int attack){
-    act[ACT_MOVE]=1; act[ACT_STRAFE]=1; act[ACT_TURN]=2;
+    act[ACT_MOVE]=1; act[ACT_STRAFE]=1; act[ACT_TURN]=ACT_TURN_N/2;
     act[ACT_JUMP]=0; act[ACT_SPRINT]=0; act[ACT_ATTACK]=attack;
 }
 #define REW_CHECK(cond,msg) do{ if(!(cond)){ printf("REWARD FAIL: %s\n", msg); return 1; } }while(0)
@@ -350,6 +362,32 @@ static int cmd_selftest(void){
         REW_CHECK(sim.b.health==14.0f, "rising hit deals base damage (6)");
     }
 #undef REW_CHECK
+
+    /* 7. legacy 5-bin checkpoint migration: write an old-format actor file
+     * (distinctive per-row turn values) and check actor_load maps its turn
+     * head into the 9-bin layout (new row i takes old row from_old[i]) with
+     * trunk and later heads intact. The file is left at
+     * /tmp/pvprl_old_actor.bin for the Java loader check. */
+    {
+        OldActor5 o; memset(&o,0,sizeof(o));
+        o.w1[0][0]=42.f; o.wa[1][0]=7.f;
+        for(int r=0;r<5;r++){ o.wt[r][0]=(float)(r+1)*10.f; o.bt[r]=(float)(r+1); }
+        const char *op="/tmp/pvprl_old_actor.bin";
+        FILE *f=fopen(op,"wb");
+        if(!f){ printf("migration test: cannot write %s\n", op); return 1; }
+        uint32_t magic=0x5056524C, ver=1;
+        fwrite(&magic,4,1,f); fwrite(&ver,4,1,f); fwrite(&o,sizeof(o),1,f); fclose(f);
+        Actor na;
+        if(actor_load(&na,op)!=0){ printf("MIGRATION FAIL: actor_load rejected legacy file\n"); return 1; }
+        static const float expect_wt0[9] = {10.f,10.f,20.f,20.f,30.f,40.f,40.f,50.f,50.f};
+        int mig_ok = (na.w1[0][0]==42.f && na.wa[1][0]==7.f && ACT_TURN_N==9);
+        for(int i=0;i<ACT_TURN_N && mig_ok;i++)
+            mig_ok = (na.wt[i][0]==expect_wt0[i] && na.bt[i]==expect_wt0[i]/10.f);
+        printf("turn migration: w1=%.0f wa=%.0f wt0_center=%.0f wt0_last=%.0f\n",
+               na.w1[0][0], na.wa[1][0], na.wt[ACT_TURN_N/2][0], na.wt[ACT_TURN_N-1][0]);
+        if(!mig_ok){ printf("MIGRATION FAIL: 5-bin turn rows not mapped as expected\n"); return 1; }
+        printf("turn migration ok (legacy file at %s)\n", op);
+    }
 
     printf("SELFTEST PASS\n");
     return 0;

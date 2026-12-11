@@ -39,7 +39,7 @@ void actor_init(Actor *a, unsigned int *seed){
     /* Bias toward sane defaults to avoid "spin forever" at initialization. */
     a->bm[1] = 0.4f;    /* move: prefer none */
     a->bs[1] = 0.4f;    /* strafe: prefer none */
-    a->bt[2] = 1.0f;    /* turn: strongly prefer no-turn initially (index 2 of 5) */
+    a->bt[ACT_TURN_N/2] = 1.0f;    /* turn: strongly prefer no-turn initially (center bin) */
     a->bj[0] = 0.6f;    /* jump: prefer no */
     a->bsp[0] = 0.2f;   /* sprint: slight no */
     a->ba[0] = 0.6f;    /* attack: prefer no until learned */
@@ -222,12 +222,61 @@ int actor_save(const Actor *a, const char *path){
     fwrite(a,sizeof(*a),1,f);
     fclose(f); return 0;
 }
+/* Legacy 5-bin turn-head layout (checkpoints saved before the 9-bin expansion). */
+typedef struct {
+    float w1[H1][OBS_DIM]; float b1[H1];
+    float w2[H2][H1]; float b2[H2];
+    float wm[ACT_MOVE_N][H2]; float bm[ACT_MOVE_N];
+    float ws[ACT_STRAFE_N][H2]; float bs[ACT_STRAFE_N];
+    float wt[5][H2]; float bt[5];
+    float wj[ACT_JUMP_N][H2]; float bj[ACT_JUMP_N];
+    float wsp[ACT_SPRINT_N][H2]; float bsp[ACT_SPRINT_N];
+    float wa[ACT_ATTACK_N][H2]; float ba[ACT_ATTACK_N];
+} ActorOld5;
+#define ACT_OLD5_TURN_N 5
+
 int actor_load(Actor *a, const char *path){
     FILE *f=fopen(path,"rb"); if(!f) return -1;
+    if(fseek(f,0,SEEK_END)!=0){fclose(f);return -1;}
+    long sz=ftell(f);
+    if(sz<0 || fseek(f,0,SEEK_SET)!=0){fclose(f);return -1;}
     uint32_t magic=0, ver=0; if(fread(&magic,4,1,f)!=1){fclose(f);return -1;}
     if(fread(&ver,4,1,f)!=1){fclose(f);return -1;}
     if(magic!=0x5056524C||ver!=1){fclose(f);return -1;}
-    int ok=fread(a,sizeof(*a),1,f)==1; fclose(f); return ok?0:-1;
+    long new_size = 8 + (long)sizeof(*a);
+    long old_size = 8 + (long)sizeof(ActorOld5);
+    int ok;
+    if(sz==new_size){
+        ok = (fread(a,sizeof(*a),1,f)==1) ? 0 : -1;
+    } else if(sz==old_size){
+        /* Migrate 5-bin turn head (-18,-6,0,6,18) into the 9-bin head
+         * (-36,-18,-9,-3,0,3,9,18,36): each new row takes the nearest old
+         * row (0<-0, 1<-0, 2<-1, 3<-1, 4<-2, 5<-3, 6<-3, 7<-4, 8<-4), so an
+         * old policy loads and plays, then fine-tunes under the new bins. */
+        ActorOld5 o;
+        if(fread(&o,sizeof(o),1,f)!=1){ fclose(f); return -1; }
+        memset(a,0,sizeof(*a));
+        memcpy(a->w1,o.w1,sizeof(a->w1)); memcpy(a->b1,o.b1,sizeof(a->b1));
+        memcpy(a->w2,o.w2,sizeof(a->w2)); memcpy(a->b2,o.b2,sizeof(a->b2));
+        memcpy(a->wm,o.wm,sizeof(a->wm)); memcpy(a->bm,o.bm,sizeof(a->bm));
+        memcpy(a->ws,o.ws,sizeof(a->ws)); memcpy(a->bs,o.bs,sizeof(a->bs));
+        {
+            static const int from_old[9] = {0,0,1,1,2,3,3,4,4};
+            for(int i=0;i<ACT_TURN_N;i++){
+                int src = (i < (int)(sizeof(from_old)/sizeof(from_old[0]))) ? from_old[i] : ACT_OLD5_TURN_N-1;
+                if(src<0) src=0; if(src>=ACT_OLD5_TURN_N) src=ACT_OLD5_TURN_N-1;
+                memcpy(a->wt[i],o.wt[src],sizeof(float)*H2);
+                a->bt[i]=o.bt[src];
+            }
+        }
+        memcpy(a->wj,o.wj,sizeof(a->wj)); memcpy(a->bj,o.bj,sizeof(a->bj));
+        memcpy(a->wsp,o.wsp,sizeof(a->wsp)); memcpy(a->bsp,o.bsp,sizeof(a->bsp));
+        memcpy(a->wa,o.wa,sizeof(a->wa)); memcpy(a->ba,o.ba,sizeof(a->ba));
+        ok=0;
+    } else {
+        ok=-1;
+    }
+    fclose(f); return ok;
 }
 int critic_save(const Critic *c, const char *path){
     FILE *f=fopen(path,"wb"); if(!f) return -1;

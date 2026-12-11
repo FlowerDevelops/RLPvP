@@ -19,7 +19,9 @@ import java.util.Random;
  *   float[H2] b2
  *   float[3][H2] wm, float[3] bm
  *   float[3][H2] ws, float[3] bs
- *   float[5][H2] wt, float[5] bt   (quantized yaw: hard_left,left,none,right,hard_right)
+ *   float[9][H2] wt, float[9] bt   (quantized yaw bins -36,-18,-9,-3,0,3,9,18,36 deg/tick)
+ * Legacy 5-bin checkpoints (-18,-6,0,6,18) are migrated on load: each new
+ * turn row takes the nearest old row (see migrateTurnHead), matching the C loader.
  *   float[2][H2] wj, float[2] bj
  *   float[2][H2] wsp, float[2] bsp
  *   float[2][H2] wa, float[2] ba
@@ -43,8 +45,8 @@ public final class MlpPolicy {
     public final float[] bm = new float[3];
     public final float[][] ws = new float[3][H2];
     public final float[] bs = new float[3];
-    public final float[][] wt = new float[5][H2];
-    public final float[] bt = new float[5];
+    public final float[][] wt = new float[Spec.HEAD_SIZES[2]][H2];
+    public final float[] bt = new float[Spec.HEAD_SIZES[2]];
     public final float[][] wj = new float[2][H2];
     public final float[] bj = new float[2];
     public final float[][] wsp = new float[2][H2];
@@ -66,8 +68,13 @@ public final class MlpPolicy {
                 + (3*H2) + 3 + (3*H2) + 3 + (Spec.HEAD_SIZES[2]*H2) + Spec.HEAD_SIZES[2]
                 + (2*H2) + 2 + (2*H2) + 2 + (2*H2) + 2;
         int expectedBytes = 8 + expectedFloats * 4;
-        if (bytes.length != expectedBytes) {
-            throw new IOException("Actor file size mismatch (likely old checkpoint format). expected=" + expectedBytes + " got=" + bytes.length + " path=" + path);
+        int oldTurnN = 5; // legacy 5-bin turn head
+        int oldBytes = expectedBytes - ((Spec.HEAD_SIZES[2] - oldTurnN) * H2 + (Spec.HEAD_SIZES[2] - oldTurnN)) * 4;
+        boolean oldFormat;
+        if (bytes.length == expectedBytes) oldFormat = false;
+        else if (bytes.length == oldBytes) oldFormat = true;
+        else {
+            throw new IOException("Actor file size mismatch (unknown checkpoint format). expected=" + expectedBytes + " (or legacy " + oldBytes + ") got=" + bytes.length + " path=" + path);
         }
         MlpPolicy p = new MlpPolicy();
         readMat(bb, p.w1, H1, Spec.OBS_DIM);
@@ -76,11 +83,32 @@ public final class MlpPolicy {
         readVec(bb, p.b2, H2);
         readMat(bb, p.wm, 3, H2); readVec(bb, p.bm, 3);
         readMat(bb, p.ws, 3, H2); readVec(bb, p.bs, 3);
-        readMat(bb, p.wt, 5, H2); readVec(bb, p.bt, 5);
+        if (!oldFormat) {
+            readMat(bb, p.wt, Spec.HEAD_SIZES[2], H2); readVec(bb, p.bt, Spec.HEAD_SIZES[2]);
+        } else {
+            float[][] oldWt = new float[oldTurnN][H2];
+            float[] oldBt = new float[oldTurnN];
+            readMat(bb, oldWt, oldTurnN, H2); readVec(bb, oldBt, oldTurnN);
+            migrateTurnHead(oldWt, oldBt, p.wt, p.bt);
+        }
         readMat(bb, p.wj, 2, H2); readVec(bb, p.bj, 2);
         readMat(bb, p.wsp, 2, H2); readVec(bb, p.bsp, 2);
         readMat(bb, p.wa, 2, H2); readVec(bb, p.ba, 2);
         return p;
+    }
+
+    /** Map legacy 5-bin turn rows (-18,-6,0,6,18) into the 9-bin head
+     *  (-36,-18,-9,-3,0,3,9,18,36): each new row takes the nearest old row.
+     *  Mirrors the C loader in trainer/src/net.c. */
+    private static void migrateTurnHead(float[][] oldWt, float[] oldBt, float[][] newWt, float[] newBt) {
+        int[] fromOld = {0, 0, 1, 1, 2, 3, 3, 4, 4};
+        for (int i = 0; i < newWt.length; i++) {
+            int src = i < fromOld.length ? fromOld[i] : oldWt.length - 1;
+            if (src < 0) src = 0;
+            if (src >= oldWt.length) src = oldWt.length - 1;
+            System.arraycopy(oldWt[src], 0, newWt[i], 0, H2);
+            newBt[i] = oldBt[src];
+        }
     }
 
     private static void readMat(ByteBuffer bb, float[][] m, int rows, int cols) {
@@ -100,7 +128,7 @@ public final class MlpPolicy {
         forwardTrunk(obs, h1, h2);
         int move = argmax(logits(h2, wm, bm, 3));
         int strafe = argmax(logits(h2, ws, bs, 3));
-        int turn = argmax(logits(h2, wt, bt, 5));
+        int turn = argmax(logits(h2, wt, bt, Spec.HEAD_SIZES[2]));
         int jump = argmax(logits(h2, wj, bj, 2));
         int sprint = argmax(logits(h2, wsp, bsp, 2));
         int attack = argmax(logits(h2, wa, ba, 2));
@@ -113,7 +141,7 @@ public final class MlpPolicy {
         forwardTrunk(obs, h1, h2);
         int move = sample(softmax(logits(h2, wm, bm, 3)));
         int strafe = sample(softmax(logits(h2, ws, bs, 3)));
-        int turn = sample(softmax(logits(h2, wt, bt, 5)));
+        int turn = sample(softmax(logits(h2, wt, bt, Spec.HEAD_SIZES[2])));
         int jump = sample(softmax(logits(h2, wj, bj, 2)));
         int sprint = sample(softmax(logits(h2, wsp, bsp, 2)));
         int attack = sample(softmax(logits(h2, wa, ba, 2)));

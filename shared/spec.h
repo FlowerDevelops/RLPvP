@@ -6,7 +6,7 @@
 
 #define ACT_MOVE   0  /* 0=back 1=none 2=forward */
 #define ACT_STRAFE 1  /* 0=left 1=none 2=right */
-#define ACT_TURN   2  /* 0=hard_left(-18) 1=left(-6) 2=none(0) 3=right(+6) 4=hard_right(+18) */
+#define ACT_TURN   2  /* 9 bins: 0=-36 1=-18 2=-9 3=-3 4=none(0) 5=+3 6=+9 7=+18 8=+36 deg/tick */
 #define ACT_JUMP   3  /* 0=no 1=yes */
 #define ACT_SPRINT 4  /* 0=no 1=yes */
 #define ACT_ATTACK 5  /* 0=no 1=yes */
@@ -14,7 +14,7 @@
 
 #define ACT_MOVE_N   3
 #define ACT_STRAFE_N 3
-#define ACT_TURN_N   5  /* quantized mouse/aim yaw deltas per tick */
+#define ACT_TURN_N   9  /* quantized mouse/aim yaw deltas per tick (center index ACT_TURN_N/2 = 4) */
 #define ACT_JUMP_N   2
 #define ACT_SPRINT_N 2
 #define ACT_ATTACK_N 2
@@ -50,8 +50,9 @@
 #define GRAVITY (-20.0f)
 #define JUMP_VEL 7.0f
 /* Turn action is quantized (see ACT_TURN_N). TURN_DEG_PER_TICK is the legacy
- * max-step name kept for compatibility; bins map to -18,-6,0,+6,+18 deg/tick. */
-#define TURN_DEG_PER_TICK 18.0f
+ * max-step name kept for compatibility; bins map to
+ * -36,-18,-9,-3,0,+3,+9,+18,+36 deg/tick (fine track through snap flick). */
+#define TURN_DEG_PER_TICK 36.0f
 #define ATTACK_RANGE 3.0f
 #define ATTACK_COOLDOWN_TICKS 10
 #define ATTACK_DAMAGE 6.0f

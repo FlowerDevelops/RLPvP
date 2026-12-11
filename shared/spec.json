@@ -3,7 +3,7 @@
   "action_heads": {
     "move": 3,
     "strafe": 3,
-    "turn": 5,
+    "turn": 9,
     "jump": 2,
     "sprint": 2,
     "attack": 2
@@ -45,8 +45,8 @@
     "friction": 0.8,
     "gravity": -20.0,
     "jump_vel": 7.0,
-    "turn_deg_per_tick": 18.0,
-    "turn_bins_deg_per_tick": [-18.0, -6.0, 0.0, 6.0, 18.0],
+    "turn_deg_per_tick": 36.0,
+    "turn_bins_deg_per_tick": [-36.0, -18.0, -9.0, -3.0, 0.0, 3.0, 9.0, 18.0, 36.0],
     "attack_range": 3.0,
     "attack_cooldown_ticks": 10,
     "attack_damage": 6.0,

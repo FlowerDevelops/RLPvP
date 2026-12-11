@@ -57,7 +57,7 @@ Looked up from Fabric's official pages:
 ### Actions (6 discrete heads, human-limited)
 - `move`: back / none / forward
 - `strafe`: left / none / right
-- `turn`: quantized mouse/aim yaw delta (5 bins): hard_left `-18°/tick`, left `-6°/tick`, none `0`, right `+6°/tick`, hard_right `+18°/tick`
+- `turn`: quantized mouse/aim yaw delta (9 bins): `-36°/tick`, `-18°`, `-9°`, `-3°`, none `0`, `+3°`, `+9°`, `+18°`, `+36°` — fine tracking through snap flicks (execution is proportional to the angle to target, capped by the chosen bin). Legacy 5-bin checkpoints auto-migrate on load in both the C trainer and the mod (each new turn row takes the nearest old row); fine-tune from them with `--resume` / `train-mt --checkpoint`, or train fresh.
 - `jump`: no / yes
 - `sprint`: no / yes
 - `attack`: no / yes (range **3.0**, cooldown **10 ticks**, damage **6.0**, ~60° facing cone)

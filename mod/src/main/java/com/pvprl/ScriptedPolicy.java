@@ -11,12 +11,17 @@ public final class ScriptedPolicy {
         double facingDot = obs[Spec.O_FACING_DOT];
         float selfCd = obs[Spec.O_SELF_CD];
 
-        // Quantized turn: 0=hard_left,1=left,2=none,3=right,4=hard_right
-        int turn = 2;
-        if (relRight > 0.8) turn = 4;
-        else if (relRight > 0.25) turn = 3;
-        else if (relRight < -0.8) turn = 0;
-        else if (relRight < -0.25) turn = 1;
+        // Quantized turn, 9 bins centered at Spec.ACT_TURN_CENTER (none):
+        // offsets -4..+4 map to -36,-18,-9,-3,0,+3,+9,+18,+36 deg/tick.
+        int turn = Spec.ACT_TURN_CENTER;
+        if (relRight > 1.2) turn = Spec.ACT_TURN_CENTER + 4;
+        else if (relRight > 0.6) turn = Spec.ACT_TURN_CENTER + 3;
+        else if (relRight > 0.25) turn = Spec.ACT_TURN_CENTER + 2;
+        else if (relRight > 0.08) turn = Spec.ACT_TURN_CENTER + 1;
+        else if (relRight < -1.2) turn = Spec.ACT_TURN_CENTER - 4;
+        else if (relRight < -0.6) turn = Spec.ACT_TURN_CENTER - 3;
+        else if (relRight < -0.25) turn = Spec.ACT_TURN_CENTER - 2;
+        else if (relRight < -0.08) turn = Spec.ACT_TURN_CENTER - 1;
 
         int move = 1;
         int sprint = 0;
