@@ -251,6 +251,11 @@ public final class PlayerController {
         out[Spec.O_WALL_LEFT] = 1f;
         out[Spec.O_WALL_RIGHT] = 1f;
         out[Spec.O_FACING_DOT] = clamp((float) facingDot, -1f, 1f);
+        // Vertical velocity (blocks/sec, normalized) and sprint flag: needed so the
+        // policy can time crits (falling, vy<0, not sprinting) instead of blind jump-spam.
+        out[Spec.O_SELF_VEL_Y] = clamp((float) (sv.y * 20.0 / 10.0), -1f, 1f);
+        out[Spec.O_OPP_VEL_Y] = clamp((float) (ov.y * 20.0 / 10.0), -1f, 1f);
+        out[Spec.O_SELF_SPRINT] = self.isSprinting() ? 1f : 0f;
         return out;
     }
 

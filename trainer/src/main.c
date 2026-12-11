@@ -101,10 +101,11 @@ static void eval_actor(const Actor *actor, const SnapshotPool *pool, const char 
 /* Collect rollout_steps transitions total by running episodes. Actor is side A; opponent is sampled per episode. */
 static void collect_rollout(const Actor *actor, const Critic *critic, const SnapshotPool *pool,
                             Rollout *roll, int rollout_steps, float latest_prob, float aim_scale,
-                            float scripted_prob, unsigned int *seed, Metrics *train_metrics){
+                            float scripted_prob, unsigned int *seed, Metrics *train_metrics, float *out_last_v){
     rollout_clear(roll);
     metrics_reset(train_metrics);
     int steps_collected = 0;
+    float last_v = 0.f;
     while(steps_collected < rollout_steps){
         unsigned int ep_seed = rand_r(seed);
         int use_scripted = (randf01(seed) < scripted_prob);
@@ -131,11 +132,20 @@ static void collect_rollout(const Actor *actor, const Critic *critic, const Snap
             float done = sim.done ? 1.f : 0.f;
             rollout_add(roll, obs_a, ca.action, ra, done, val, ca.logp_total);
             steps_collected++;
+            last_v = 0.f;
+        }
+        if(!sim.done){
+            float oa[OBS_DIM]; sim_obs(&sim,1,oa);
+            float h1[H1],z1[H1],h2[H2],z2[H2];
+            critic_forward(critic, oa, &last_v, h1,z1,h2,z2);
+        } else {
+            last_v = 0.f;
         }
         int win = 0;
         if(sim.winner==1) win=1; else if(sim.winner==2) win=-1; else win=0;
         metrics_add(train_metrics, win, sim.tick, dmg_dealt, dmg_taken);
     }
+    if(out_last_v) *out_last_v = last_v;
 }
 
 static void usage(const char *prog){
@@ -217,7 +227,7 @@ static int cmd_selftest(void){
     rollout_free(&roll);
 
     /* 4. checkpoint save/load */
-    const char *p="/tmp/pvprl_test_actor.bin";
+    const char *p="/tmp/pvprl_selftest_actor.bin";
     if(actor_save(&a,p)!=0){ printf("save failed\n"); return 1; }
     Actor a2; actor_init(&a2,&seed);
     if(actor_load(&a2,p)!=0){ printf("load failed\n"); return 1; }
@@ -400,21 +410,19 @@ static int cmd_selftest(void){
         REW_CHECK(ra>-0.06f && ra<0.0f, "attack pressed on cooldown penalized");
 
         /* 6o. jump-attack setup: takeoff in striking range facing B arms the
-         * bonus (charged the 1.0 takeoff cost immediately); a connecting
-         * non-crit hit consumes it and pays the fail charge instead.
-         * Tick1 ra ~= -0.981, tick2 hit ra ~= 10.019 incl. -0.5 fail charge.
-         * Far control (dist 6): takeoff + waste charged, plus range penalty. */
+         * bonus (charged the takeoff cost immediately); a connecting non-crit
+         * hit consumes it and pays the fail charge instead. */
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_armed: ra=%.3f a_on_ground=%d timer=%d\n", ra, sim.a.on_ground, sim.a.jump_setup_timer);
         REW_CHECK(sim.a.on_ground==0 && sim.a.jump_setup_timer>0, "jump takeoff in range arms setup bonus");
-        REW_CHECK(ra>-1.05f && ra<-0.9f, "takeoff charged immediately (jump must earn its keep)");
+        REW_CHECK(ra>-2.05f && ra<-1.9f, "takeoff charged immediately (jump must earn its keep)");
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_paid: ra=%.3f timer=%d\n", ra, sim.a.jump_setup_timer);
-        REW_CHECK(ra>9.9f && ra<10.1f && sim.a.jump_setup_timer==0, "non-crit hit consumes setup and pays fail charge");
+        REW_CHECK(ra>9.4f && ra<9.6f && sim.a.jump_setup_timer==0, "non-crit hit consumes setup and pays fail charge");
         /* land, jump again, and connect with a falling crit: setup pays now */
         for(int k=0;k<15 && !sim.a.on_ground;k++){
             rw_idle(aa,0); rw_idle(ab,0);
@@ -427,7 +435,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb); /* falling crit connects */
         printf("rewards jump_setup_crit: ra=%.3f timer=%d b_hp=%.1f\n", ra, sim.a.jump_setup_timer, sim.b.health);
-        REW_CHECK(ra>14.7f && ra<14.9f && sim.a.jump_setup_timer==0, "setup bonus paid on connecting crit");
+        REW_CHECK(ra>14.4f && ra<14.6f && sim.a.jump_setup_timer==0, "connecting crit pays (no flat setup bonus, patient hit applies)");
         REW_CHECK(sim.b.health==5.0f, "rising hit (6) + crit (9) damage total (control)");
         /* expired setup: takeoff in range, never connect -> fail charge on expiry */
         sim_reset(&sim,&rs,0.0f);
@@ -441,13 +449,13 @@ static int cmd_selftest(void){
             if(sim.a.jump_setup_timer==0){ expired=1; ra_exp=ra; }
         }
         printf("rewards jump_expired: ra=%.3f expired=%d\n", ra_exp, expired);
-        REW_CHECK(expired && ra_exp<-0.4f && ra_exp>-0.6f, "expired jump setup charged as failed");
+        REW_CHECK(expired && ra_exp<-0.9f && ra_exp>-1.2f, "expired jump setup charged as failed");
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_far: ra=%.3f\n", ra);
-        REW_CHECK(ra>-1.3f && ra<-1.1f, "far jump takeoff charged takeoff cost + waste");
+        REW_CHECK(ra>-2.7f && ra<-2.4f, "far jump takeoff charged takeoff cost + waste");
 
         /* 6p. jitter: steady -9deg turn vs flip to +9deg (prev step -9).
          * Flip must pay the yaw-change penalty (~0.03) over the steady tick. */
@@ -486,7 +494,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards sprint_jump_setup: ra=%.3f a_on_ground=%d sprint=%d\n", ra, sim.a.on_ground, sim.a.sprint_active);
         REW_CHECK(sim.a.on_ground==0 && sim.a.sprint_active==1, "sprinting takeoff airborne (control)");
-        REW_CHECK(ra>-1.3f && ra<-1.05f, "no jump-setup bonus while sprinting (takeoff charged as wasted)");
+        REW_CHECK(ra>-2.7f && ra<-2.4f, "no jump-setup bonus while sprinting (takeoff charged as wasted)");
 
         /* 6s. waiting ready: on cooldown in striking range facing B, not pressing.
          * ra = +0.02 wait + 0.02 facing - 0.001 ~= 0.039 */
@@ -543,8 +551,8 @@ static int cmd_selftest(void){
         }
         printf("rewards combo: hit1=%.3f hit2=%.3f hit3=%.3f combo=%d\n", hit_ra[0],hit_ra[1],hit_ra[2],sim.a.combo);
         REW_CHECK(sim.a.combo==3, "three untouched hits build combo of 3");
-        REW_CHECK(hit_ra[1]-hit_ra[0]>2.9f && hit_ra[1]-hit_ra[0]<3.1f, "second hit: patient + combo level 2");
-        REW_CHECK(hit_ra[2]-hit_ra[1]>1.9f && hit_ra[2]-hit_ra[1]<2.1f, "third hit: combo escalates by one level");
+        REW_CHECK(hit_ra[1]-hit_ra[0]>3.9f && hit_ra[1]-hit_ra[0]<4.1f, "second hit: patient + combo level 2");
+        REW_CHECK(hit_ra[2]-hit_ra[1]>2.9f && hit_ra[2]-hit_ra[1]<3.1f, "third hit: combo escalates by one level");
         /* break: B (now facing A) hits A once */
         sim.b.yaw_deg=-90.f; sim.b.attack_cd=0;
         rw_idle(aa,0); rw_idle(ab,1);
@@ -562,7 +570,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards combo_break: post_break_hit=%.3f combo=%d\n", ra, sim.a.combo);
         REW_CHECK(sim.a.combo==1, "first hit after break restarts combo at 1");
-        REW_CHECK(hit_ra[2]-ra>3.9f && hit_ra[2]-ra<4.1f, "post-break hit loses exactly the combo level-3 bonus");
+        REW_CHECK(hit_ra[2]-ra>5.9f && hit_ra[2]-ra<6.1f, "post-break hit loses exactly the combo level-3 bonus");
 
         /* 6v. crits don't build combos: two falling crits in a row leave the
          * combo at 0 and pay no combo bonus; a grounded hit after them still
@@ -671,12 +679,12 @@ static int cmd_selftest(void){
      * (distinctive per-row turn values) and check actor_load maps its turn
      * head into the 9-bin layout (new row i takes old row from_old[i]) with
      * trunk and later heads intact. The file is left at
-     * /tmp/pvprl_old_actor.bin for the Java loader check. */
+     * /tmp/pvprl_old_actor_selftest.bin for the Java loader check. */
     {
         OldActor5 o; memset(&o,0,sizeof(o));
         o.w1[0][0]=42.f; o.wa[1][0]=7.f;
         for(int r=0;r<5;r++){ o.wt[r][0]=(float)(r+1)*10.f; o.bt[r]=(float)(r+1); }
-        const char *op="/tmp/pvprl_old_actor.bin";
+        const char *op="/tmp/pvprl_old_actor_selftest.bin";
         FILE *f=fopen(op,"wb");
         if(!f){ printf("migration test: cannot write %s\n", op); return 1; }
         uint32_t magic=0x5056524C, ver=1;
@@ -783,9 +791,8 @@ static int cmd_train(int argc, char **argv){
         float aim_scale = REW_AIM_DIST_SCALE_INITIAL * (1.0f - (float)total_steps / (float)REW_AIM_DIST_FADE_STEPS);
         if(aim_scale < 0.f) aim_scale = 0.f;
 
-        Metrics tm; collect_rollout(&actor, &critic, &pool, &roll, cfg.rollout_steps, cfg.latest_prob, aim_scale, cfg.scripted_prob, &seed, &tm);
-        /* bootstrap value */
-        float last_v=0.f; /* episodes ended; use 0 for simplicity */
+        Metrics tm; float last_v=0.f;
+        collect_rollout(&actor, &critic, &pool, &roll, cfg.rollout_steps, cfg.latest_prob, aim_scale, cfg.scripted_prob, &seed, &tm, &last_v);
         rollout_compute_gae(&roll, last_v, ppo.gamma, ppo.lambda);
         float pl=0,vl=0,ent=0;
         ppo_update(&actor, &critic, &roll, &ppo, &seed, &pl, &vl, &ent);

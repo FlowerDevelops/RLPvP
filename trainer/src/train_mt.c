@@ -64,6 +64,7 @@ static void* selfplay_worker(void *arg){
         Metrics tm; metrics_reset(&tm);
         float aim_scale = 0.002f;
         int steps_collected = 0;
+        float last_v = 0.f;
         while(steps_collected < 2048 && !g_stop){
             int scripted = use_scripted || (randf01(&seed) < 0.10f);
             Sim sim; sim_reset(&sim, &seed, aim_scale);
@@ -79,11 +80,19 @@ static void* selfplay_worker(void *arg){
                 dmg_d += fmaxf(0.f, hb-sim.b.health); dmg_t += fmaxf(0.f, ha-sim.a.health);
                 rollout_add(&local, oa, ca.action, ra, sim.done?1.f:0.f, val, ca.logp_total);
                 steps_collected++;
+                last_v = 0.f;
+            }
+            if(!sim.done){
+                float oa[OBS_DIM]; sim_obs(&sim,1,oa);
+                float h1[H1],z1[H1],h2[H2],z2[H2];
+                critic_forward(&critic, oa, &last_v, h1,z1,h2,z2);
+            } else {
+                last_v = 0.f;
             }
             int win = (sim.winner==1)?1:((sim.winner==2)?-1:0);
             metrics_add(&tm, win, sim.tick, dmg_d, dmg_t);
         }
-        rollout_compute_gae(&local, 0.f, sh->cfg.gamma, sh->cfg.lambda);
+        rollout_compute_gae(&local, last_v, sh->cfg.gamma, sh->cfg.lambda);
 
         /* apply update to shared model */
         pthread_mutex_lock(&sh->mu);

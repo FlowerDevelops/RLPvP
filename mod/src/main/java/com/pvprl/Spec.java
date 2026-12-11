@@ -7,7 +7,7 @@ package com.pvprl;
 public final class Spec {
     private Spec() {}
 
-    public static final int OBS_DIM = 18;
+    public static final int OBS_DIM = 21;
 
     // Action heads: [move, strafe, turn, jump, sprint, attack]
     public static final int ACT_MOVE = 0;   // 0=back 1=none 2=forward
@@ -41,6 +41,9 @@ public final class Spec {
     public static final int O_WALL_LEFT = 15;
     public static final int O_WALL_RIGHT = 16;
     public static final int O_FACING_DOT = 17;
+    public static final int O_SELF_VEL_Y = 18;
+    public static final int O_OPP_VEL_Y = 19;
+    public static final int O_SELF_SPRINT = 20;
 
     // Sim/game constants (must match trainer)
     public static final float MAX_TICKS = 600f;
@@ -75,12 +78,12 @@ public final class Spec {
     public static final float REW_HIT_BONUS = 1.0f;          // per landed hit, on top of per-damage
     public static final float REW_PRECISE_HIT_BONUS = 0.5f;  // landed at facing dot >= PRECISE_HIT_DOT
     public static final float REW_CRIT_BONUS = 0.0f;         // no flat crit bonus: payoff is the multiplied damage itself
-    public static final float REW_JUMP_ATTACK_BONUS = 0.25f; // jump takeoff in striking range facing opponent (crit setup)
+    public static final float REW_JUMP_ATTACK_BONUS = 0.0f;  // no flat setup bonus: a timed crit's damage is the payoff
     public static final float REW_JUMP_RANGE_MARGIN = 1.0f;
-    public static final int REW_JUMP_SETUP_WINDOW_TICKS = 15; // paid only if a hit lands in window after takeoff
-    public static final float REW_JUMP_WASTE_PENALTY = 0.2f;  // jump without setup conditions
-    public static final float REW_TAKEOFF_COST = 1.0f;        // every takeoff: jumping must earn its keep
-    public static final float REW_JUMP_FAIL_PENALTY = 0.5f;   // setup connected non-crit or expired unconnected
+    public static final int REW_JUMP_SETUP_WINDOW_TICKS = 15; // paid only if a crit lands in window after takeoff
+    public static final float REW_JUMP_WASTE_PENALTY = 0.5f;  // jump without setup conditions
+    public static final float REW_TAKEOFF_COST = 2.0f;        // every takeoff: jumping must earn its keep
+    public static final float REW_JUMP_FAIL_PENALTY = 1.0f;   // setup connected non-crit or expired unconnected
     public static final float REW_RANGE_PENALTY = 0.01f;      // per tick while opponent out of striking range
     public static final float REW_SPRINT_CLOSE_BONUS = 0.03f; // per tick sprinting toward opponent while closing out-of-range distance
     public static final float REW_STRAFE_STUCK_PENALTY = 0.02f; // per tick holding one strafe direction while engaged, past grace streak
@@ -96,9 +99,9 @@ public final class Spec {
     public static final float REW_DODGE_BONUS = 2.0f;        // opponent swung and missed at near-striking range after your recent hit
     public static final float REW_PATIENT_HIT_BONUS = 1.0f;  // landed hit with no early presses during preceding cooldown
     public static final float REW_WAIT_READY_BONUS = 0.02f;  // per tick waiting on cooldown in range facing opponent, not pressing
-    public static final float REW_COMBO_BONUS_PER_LEVEL = 2.0f; // consecutive grounded untouched hits within the combo window (crits break it)
-    public static final int REW_COMBO_WINDOW_TICKS = 45;
-    public static final int REW_COMBO_MAX_LEVEL = 5;
+    public static final float REW_COMBO_BONUS_PER_LEVEL = 3.0f; // consecutive grounded untouched hits within the combo window (crits break it)
+    public static final int REW_COMBO_WINDOW_TICKS = 50;
+    public static final int REW_COMBO_MAX_LEVEL = 6;
     public static final float REW_DODGE_RANGE_MARGIN = 1.0f;
     public static final float REW_WIN_HEALTH_BONUS_MAX = 2.0f; // kill-win bonus scaled by remaining health
     public static final float REW_FLAWLESS_WIN_BONUS = 3.0f;   // win having taken no damage all episode

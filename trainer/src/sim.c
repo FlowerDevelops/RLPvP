@@ -270,6 +270,12 @@ void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     out[O_WALL_LEFT] = 1.0f;
     out[O_WALL_RIGHT] = 1.0f;
     out[O_FACING_DOT] = clampf(facing_dot, -1.f, 1.f);
+    /* Vertical velocity (normalized): critical for timing crits (falling, vy<0)
+     * and for knowing jump phase. Sprint flag: sprinting blocks crits in vanilla
+     * and changes speed, so the policy must see it to avoid oblivious jump-spam. */
+    out[O_SELF_VEL_Y] = clampf(self->vy / 10.0f, -1.f, 1.f);
+    out[O_OPP_VEL_Y]  = clampf(opp->vy  / 10.0f, -1.f, 1.f);
+    out[O_SELF_SPRINT] = self->sprint_active ? 1.f : 0.f;
 
     /* Observation noise: deployment obs come from interpolated remote
      * entities (velocity/position spikes every tick), while clean sim obs
@@ -285,6 +291,8 @@ void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
         out[O_REL_VEL_RIGHT] = clampf(out[O_REL_VEL_RIGHT] + randn(&ms->obs_seed)*0.12f, -1.f, 1.f);
         out[O_DISTANCE]      = clampf(out[O_DISTANCE]      + randn(&ms->obs_seed)*0.008f, 0.f, 1.f);
         out[O_FACING_DOT]    = clampf(out[O_FACING_DOT]    + randn(&ms->obs_seed)*0.03f, -1.f, 1.f);
+        out[O_SELF_VEL_Y]    = clampf(out[O_SELF_VEL_Y]    + randn(&ms->obs_seed)*0.08f, -1.f, 1.f);
+        out[O_OPP_VEL_Y]     = clampf(out[O_OPP_VEL_Y]     + randn(&ms->obs_seed)*0.08f, -1.f, 1.f);
     }
 }
 

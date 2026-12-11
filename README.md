@@ -34,7 +34,7 @@ Looked up from Fabric's official pages:
 
 ## RL design (shared by simulator and mod)
 
-### Observations (18 floats, relative to fighter's facing)
+### Observations (21 floats, relative to fighter's facing)
 1. `rel_forward` (opponent relative forward position, normalized)
 2. `rel_right` (opponent relative right position)
 3. `rel_vel_forward` (relative velocity forward)
@@ -53,6 +53,9 @@ Looked up from Fabric's official pages:
 16. `wall_left` distance
 17. `wall_right` distance
 18. `facing_dot` (how much self faces opponent, -1..1)
+19. `self_vel_y` (vertical velocity, normalized; falling = crit window)
+20. `opp_vel_y` (opponent vertical velocity, normalized)
+21. `self_sprint_active` (0/1; sprinting blocks crits)
 
 ### Actions (6 discrete heads, human-limited)
 - `move`: back / none / forward
@@ -67,12 +70,12 @@ Looked up from Fabric's official pages:
 - `-1.0 * damage taken` (getting hit hurts, so not getting hit pays off directly)
 - `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward), plus `+0.5` for a precise hit (`REW_PRECISE_HIT_BONUS`, landed at facing dot ≥ 0.94)
 - crits carry **no flat bonus** (`REW_CRIT_BONUS = 0`): a hit landed while falling (airborne, `vy < 0`) **and not sprinting** deals `1.5×` damage (9.0), mirroring vanilla crits (sprinting blocks crits, so sprint must be released for the falling hit) — the multiplied damage is the whole payoff, which keeps crit spam from dominating grounded combos
-- `+0.25` for a jump-attack setup (`REW_JUMP_ATTACK_BONUS`): jumping off while in striking range facing the opponent **arms** the bonus, paid only if a **crit** lands within 15 ticks (the feedforward obs cannot see `vy`, so credit attaches to the takeoff→crit sequence); every takeoff costs `1.0` (`REW_TAKEOFF_COST`), setups that connect non-crit or expire cost another `0.5` (`REW_JUMP_FAIL_PENALTY`), and takeoffs without the setup conditions cost `0.2` more (`REW_JUMP_WASTE_PENALTY`) — jumping must earn its keep, so grounded combos are the default payoff path
+- jump-attack setup: jumping off while in striking range facing the opponent **arms** a 15-tick window, but the setup pays no flat bonus (`REW_JUMP_ATTACK_BONUS = 0`) — a timed crit's 1.5× damage is the only payoff. Every takeoff costs `2.0` (`REW_TAKEOFF_COST`), setups that connect non-crit or expire cost another `1.0` (`REW_JUMP_FAIL_PENALTY`), and takeoffs without the setup conditions cost `0.5` more (`REW_JUMP_WASTE_PENALTY`) — blind jump/crit spam is unprofitable, so grounded combos are the default payoff path
 - `+3.0` for hitting while the opponent is out of reach (`REW_SAFE_HIT_BONUS`): the opponent could not hit back that tick because their attack is on cooldown, they are facing away outside the attack cone, or you are in hurt i-frames
 - `+2.0` for hit-and-disengage (`REW_DISENGAGE_BONUS`): land a hit, then leave the opponent's attack range within 12 ticks without taking damage (cancelled if you get hit first)
 - `+2.0` for dodging (`REW_DODGE_BONUS`): the opponent swings and misses at near-striking range (within `attack_range + 1.0`) while you are not in hurt i-frames and you had landed a hit recently; the range + recent-hit gates stop pacifist farming it without fighting
 - `+1.0` for a patient strike (`REW_PATIENT_HIT_BONUS`): a landed hit with no attack presses during the preceding cooldown, plus `+0.02`/tick for waiting ready — on cooldown, in striking range facing the opponent, not pressing (spacing discipline)
-- combo `+2.0` per level (`REW_COMBO_BONUS_PER_LEVEL`, capped at level 5): consecutive grounded untouched hits within 45 ticks escalate (up to +10/hit); taking a hit **or landing a crit** breaks the chain — sustained grounded pressure is its own payoff path, crits are a separate one
+- combo `+3.0` per level (`REW_COMBO_BONUS_PER_LEVEL`, capped at level 6): consecutive grounded untouched hits within 50 ticks escalate (up to +18/hit); taking a hit **or landing a crit** breaks the chain — sustained grounded pressure is its own payoff path and clearly out-earns blind crit spam, crits are a separate deliberate option
 - `-0.5` per whiffed swing (`REW_WHiff_PENALTY`) and `-0.05` per attack pressed during cooldown (`REW_EARLY_PRESS_PENALTY`) — strike only when aligned and ready (hit spacing); the client also spaces pulses to the held weapon's real full-charge delay
 - aim-jitter penalty (up to `-0.06`/tick, scaled by this tick's yaw-step change) so steady tracking beats direction-flipping; precise-aim shaping is cubic in facing dot and paid only in striking range
 - `+5.0` win / `-5.0` loss, plus on a kill win up to `+2.0` scaled by the winner's remaining health and `+3.0` more for a flawless win (no damage taken all episode)

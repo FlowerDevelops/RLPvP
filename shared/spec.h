@@ -2,7 +2,7 @@
 #define PVPRL_SPEC_H
 
 /* Canonical spec shared by trainer and documented for the mod. */
-#define OBS_DIM 18
+#define OBS_DIM 21
 
 #define ACT_MOVE   0  /* 0=back 1=none 2=forward */
 #define ACT_STRAFE 1  /* 0=left 1=none 2=right */
@@ -38,6 +38,9 @@
 #define O_WALL_LEFT   15
 #define O_WALL_RIGHT  16
 #define O_FACING_DOT  17
+#define O_SELF_VEL_Y  18
+#define O_OPP_VEL_Y   19
+#define O_SELF_SPRINT 20
 
 /* Simulator/game constants (must match mod) */
 #define SIM_DT 0.05f
@@ -76,22 +79,21 @@
 /* Landing a crit: a hit while falling (airborne, vy < 0) and not sprinting,
  * like vanilla crits (sprinting blocks crits). On top of the multiplied
  * damage reward, so jump-attacks pay to time. */
-#define REW_CRIT_BONUS 0.0f /* no flat bonus: the crit payoff is the multiplied damage itself (keeps crit spam from dominating combos) */
+#define REW_CRIT_BONUS 0.0f /* no flat bonus: the crit payoff is the multiplied damage itself */
 /* Jumping off while in striking range facing the opponent: crit setup. The
- * policy cannot observe vy (rising vs falling is aliased), so a takeoff arms
- * this bonus -- but it is only PAID if a hit lands within the window, so
- * hopping in place without connecting earns nothing. */
-#define REW_JUMP_ATTACK_BONUS 0.25f
+ * takeoff arms a short window -- but the bonus is only PAID if a CRIT lands
+ * within the window (a non-crit or expired window is penalized). This makes
+ * blind jump-spam unprofitable while still allowing a deliberate timed crit. */
+#define REW_JUMP_ATTACK_BONUS 0.0f
 #define REW_JUMP_SETUP_WINDOW_TICKS 15
 #define REW_JUMP_RANGE_MARGIN 1.0f
 /* Jumping without the setup conditions (out of range / not facing / sprinting) */
-#define REW_JUMP_WASTE_PENALTY 0.2f
-/* Every takeoff is charged: jumping must earn its keep (only a connecting
- * crit pays it back). Without this, in-range jumping is free and crit
- * variance makes jump-spam weakly dominant over grounded combos. */
-#define REW_TAKEOFF_COST 1.0f
+#define REW_JUMP_WASTE_PENALTY 0.5f
+/* Every takeoff is charged: jumping must earn its keep. Grounded combos are
+ * the default payoff path; a crit's +3 damage must outweigh this cost. */
+#define REW_TAKEOFF_COST 2.0f
 /* A setup that connects non-crit, or expires without connecting, is charged. */
-#define REW_JUMP_FAIL_PENALTY 0.5f
+#define REW_JUMP_FAIL_PENALTY 1.0f
 /* Per-tick penalty while the opponent is out of striking range: closing
  * distance is always worth something (never fades), so a passive policy
  * cannot idle at range for free. */
@@ -119,10 +121,10 @@
 /* Combo: consecutive grounded (non-crit) landed hits within
  * REW_COMBO_WINDOW_TICKS without taking damage; each level beyond the first
  * pays per-level (capped). Crits break the combo -- sustained grounded
- * pressure is its own payoff path, crits a separate one. */
-#define REW_COMBO_BONUS_PER_LEVEL 2.0f
-#define REW_COMBO_WINDOW_TICKS 45
-#define REW_COMBO_MAX_LEVEL 5
+ * pressure is its own payoff path, and it pays more than blind crit spam. */
+#define REW_COMBO_BONUS_PER_LEVEL 3.0f
+#define REW_COMBO_WINDOW_TICKS 50
+#define REW_COMBO_MAX_LEVEL 6
 /* Aim jitter: penalize yaw-step changes scaled by REW_TURN_JITTER_SCALE
  * (step change / max bin, clamped 0..1). Steady tracking costs ~0; rapid
  * direction flips (the jittery aim) cost per flip. */
