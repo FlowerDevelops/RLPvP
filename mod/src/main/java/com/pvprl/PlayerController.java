@@ -233,19 +233,7 @@ public final class PlayerController {
             }
         }
     }
-
-    private static boolean isLocalAddress(String addr) {
-        if (addr == null) return false;
-        String a = addr.toLowerCase(Locale.ROOT).trim();
-        // Netty often formats as /127.0.0.1:25565
-        a = a.replace("/", "");
-        return a.startsWith("localhost")
-                || a.startsWith("127.0.0.1")
-                || a.startsWith("0.0.0.0")
-                || a.startsWith("::1")
-                || a.startsWith("[::1]");
-    }
-
+    
     private static Path defaultCheckpoint() {
         return FabricLoader.getInstance().getGameDir().resolve("pvprl").resolve("checkpoints").resolve("actor_latest.bin");
     }
