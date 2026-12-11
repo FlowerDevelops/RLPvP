@@ -3,13 +3,13 @@
   "id": "pvprl",
   "version": "${version}",
   "name": "PVP RL",
-  "description": "Two AI fighters continuously PvP and improve through reinforcement learning (CPU-only). Training core is a C PPO trainer; this mod runs inference and optional online training bridge.",
+  "description": "Client-side: loads a C-trained PPO checkpoint and controls your local player (move/aim/attack) on any server. Training core is the C trainer in trainer/.",
   "authors": ["pvprl"],
   "license": "MIT",
-  "environment": "*",
+  "environment": "client",
   "entrypoints": {
-    "main": [
-      "com.pvprl.PvpRlMod"
+    "client": [
+      "com.pvprl.PvpRlClientMod"
     ]
   },
   "depends": {

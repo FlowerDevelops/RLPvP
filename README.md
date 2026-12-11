@@ -1,16 +1,13 @@
 # PVP RL (Minecraft 26.3 Fabric mod + C trainer)
 
-This project builds a **Fabric mod for Minecraft Java 26.3** where two AI-controlled fighters continuously PvP in an arena and improve through reinforcement learning.  
+This project builds a **client-side Fabric mod for Minecraft Java 26.3** that loads a trained policy checkpoint and controls your local player (move/aim/attack) on any server, plus the C trainer that trained it.  
 
 **Constraint honored:** the *mod* is in Java. The *training framework* (PPO, simulator, self-play, checkpointing, bridge) is in **low-level C** (C11) with no Python, no GPU, and no external ML libraries. All training runs on CPU only.
 
 ## What is included
 
 - `trainer/` — C11 PPO + GAE trainer, headless fast simulator, self-play snapshot pool, evaluation, checkpointing, and a stdin/stdout bridge for in-game online training.
-- `mod/` — Fabric mod (Minecraft 26.3, Mojang official mappings) that builds an arena, spawns two fighters, runs the shared observation/action/reward spec, logs matches, and can run:
-  - `scripted` baseline opponent
-  - `self` (in-mod inference from a trained checkpoint, both fighters use the same policy)
-  - `bridge` (spawns the C trainer process for action selection and optional online PPO updates)
+- `mod/` — **client-only** Fabric mod (Minecraft 26.3, Mojang official mappings). It loads a C-trained checkpoint (`pvprl/checkpoints/actor_latest.bin`) and, when started, drives your local player with the policy (move/strafe/quantized turn/jump/sprint/attack), targeting the nearest player (or mob). Commands: `/pvprlplay load <path>`, `/pvprlplay start`, `/pvprlplay stop`, `/pvprlplay status`. There is no server-side component.
 - `shared/` — canonical spec (`spec.json`, `spec.h`) for observations/actions/rewards/constants.
 - `README.md` — this file.
 
@@ -152,32 +149,20 @@ Evaluate a checkpoint vs scripted baseline:
 ./trainer/build/pvprl_trainer eval --actor ./run1/actor_latest.bin --episodes 200 --scripted
 ```
 
-## Play in Minecraft (single-player/local server only)
+## Play in Minecraft (client-side, any server)
 
 1. Install Fabric Loader for Minecraft **26.3** and Fabric API **0.169.0+26.3** (or matching your exact 26.3 build).
 2. Put `mod/build/libs/pvprl-0.1.0.jar` into your `mods/` folder.
 3. Copy your trained checkpoint to:
    - `<gameDir>/pvprl/checkpoints/actor_latest.bin`
-   (or use `/pvprl load <path>` after starting)
-4. Start a single-player world (or your own local server), then in chat run `/pvprl start self`.
-   This builds the arena near you and spawns two AI fighters (`RL-A` / `RL-B`) that fight each other continuously.
-   Walk over to watch them. The model is auto-loaded from `<gameDir>/pvprl/checkpoints/actor_latest.bin` if present
-   (otherwise the session falls back to the scripted policy; run `/pvprl load pvprl/checkpoints/actor_latest.bin` after starting to load a specific checkpoint).
-   Use `/pvprl stats` to check win rate / match length / damage, and `/pvprl stop` to end the session and despawn the fighters.
+4. Join any world/server (singleplayer or multiplayer), then in chat:
+   - `/pvprlplay start` — auto-loads the checkpoint above and takes control of your player (targets nearest player, else nearest mob). `/pvprlplay stop` releases control.
+   - `/pvprlplay load <path>` — load a specific checkpoint (relative paths resolve against the game dir).
+   - `/pvprlplay status` — show loaded model / target / state.
 
-### Commands
-- `/pvprl start [self|scripted|bridge]` — build arena near you and start two AI fighters fighting each other
-- `/pvprl stop` — stop session and save bridge state (if used)
-- `/pvprl stats` — show win rate, avg match length, avg damage, mode, checkpoint
-- `/pvprl reset` — reset stats counters
-- `/pvprl load <path>` — load an actor checkpoint for in-mod inference
+The mod is fully client-side: no server component, no arena, no spawned fighters, and no server restrictions. It pauses while a menu is open (mouse released).
 
-### Modes
-- `self`: both fighters use the loaded checkpoint (in-Java MLP inference). Good for watching learned behavior.
-- `scripted`: baseline scripted opponent.
-- `bridge`: mod spawns local C trainer (`pvprl_trainer bridge --online-train`) for action selection + online updates from the bot-vs-bot fights.
-
-## Bridge protocol (mod <-> C trainer)
+## Bridge protocol (C trainer standalone)
 
 Line-based stdin/stdout:
 
@@ -187,7 +172,7 @@ Line-based stdin/stdout:
 - `SAVE` -> `OK SAVED <path>`
 - `CLOSE`
 
-This allows the same C PPO code to continue training while the mod runs.
+The C trainer's `bridge` mode still implements this protocol for external/console use; the client mod itself does inference directly from the checkpoint file and does not spawn a server or trainer process.
 
 ## Logging / metrics
 
@@ -196,9 +181,9 @@ This allows the same C PPO code to continue training while the mod runs.
 
 ## Safety / scope
 
-- Designed for **your own single-player world or local server only**.
-- The mod controls only its own spawned server-side fighter entities (Husks with AI disabled; Husks do not burn in daylight). **It does not control player input and does not automate play on other servers.**
-- No network clients, no packet spoofing, no remote control.
+- Fully client-side: it only moves/aims/attacks with your own local player in your own client, on whatever server/world you joined. There is no server-side code.
+- When control is enabled it takes over movement/aim/attack — use `/pvprlplay stop` (or open a menu) to regain control immediately.
+- No packet spoofing or remote control beyond normal client inputs/actions.
 
 ## What I verified (real runs)
 
@@ -214,7 +199,7 @@ I verified the following in this environment:
 
 - ❌ I did **not** launch a real Minecraft 26.3 client/server with Fabric Loader in this environment (no GUI/game runtime session was executed here). The mod compiles against the 26.3 mapped jar, but in-game runtime behavior (entity movement feel, attack timing parity with vanilla, command UX) should be sanity-checked in an actual single-player 26.3 world.
 - ❌ I did **not** run long PPO training to convergence (only smoke runs). The RL loop, rewards, checkpoints, and self-play pool work, but policy quality requires longer training and tuning.
-- ❌ The in-mod "online bridge training" was protocol-tested, but not end-to-end tested inside a live Minecraft tick loop.
+- ❌ Live client-side player control was sanity-checked by the user in-game in earlier iterations (model loading + attacks); re-verify feel/targeting after the yaw/velocity convention fixes.
 
 ## Notes / tuning knobs
 
@@ -236,9 +221,8 @@ trainer/
 mod/
   build.gradle gradle.properties settings.gradle
   src/main/java/com/pvprl/
-    PvpRlMod.java PvpSession.java ArenaManager.java FighterAgent.java
-    ObservationBuilder.java MlpPolicy.java TrainerBridge.java
-    ScriptedPolicy.java MatchLogger.java Action.java Spec.java
+    PvpRlClientMod.java PlayerController.java MlpPolicy.java
+    ScriptedPolicy.java Action.java Spec.java
   src/main/resources/fabric.mod.json
 README.md
 ```
