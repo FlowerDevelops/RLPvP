@@ -76,7 +76,7 @@
 /* Landing a crit: a hit while falling (airborne, vy < 0) and not sprinting,
  * like vanilla crits (sprinting blocks crits). On top of the multiplied
  * damage reward, so jump-attacks pay to time. */
-#define REW_CRIT_BONUS 1.0f
+#define REW_CRIT_BONUS 0.0f /* no flat bonus: the crit payoff is the multiplied damage itself (keeps crit spam from dominating combos) */
 /* Jumping off while in striking range facing the opponent: crit setup. The
  * policy cannot observe vy (rising vs falling is aliased), so a takeoff arms
  * this bonus -- but it is only PAID if a hit lands within the window, so
@@ -90,6 +90,15 @@
  * distance is always worth something (never fades), so a passive policy
  * cannot idle at range for free. */
 #define REW_RANGE_PENALTY 0.01f
+/* Sprint-closing: per tick spent sprinting toward the opponent while out of
+ * striking range and actually closing -- sprinting to engage must pay, or
+ * the greedy policy never sprints (its only effects in combat states are
+ * blocking crits and rushing into damage). */
+#define REW_SPRINT_CLOSE_BONUS 0.03f
+/* Stuck strafing: holding one strafe direction while engaged is timed and
+ * exploitable -- penalized per tick beyond a grace streak. */
+#define REW_STRAFE_STUCK_PENALTY 0.02f
+#define REW_STRAFE_STUCK_TICKS 30
 /* Whiffed swing (cooldown consumed, no damage): aim/spacing discipline. */
 #define REW_WHiff_PENALTY 0.5f
 /* Attack pressed while still on cooldown (wasted press): learn to strike
@@ -105,8 +114,8 @@
  * REW_COMBO_WINDOW_TICKS without taking damage; each level beyond the first
  * pays per-level (capped). Crits break the combo -- sustained grounded
  * pressure is its own payoff path, crits a separate one. */
-#define REW_COMBO_BONUS_PER_LEVEL 1.0f
-#define REW_COMBO_WINDOW_TICKS 30
+#define REW_COMBO_BONUS_PER_LEVEL 2.0f
+#define REW_COMBO_WINDOW_TICKS 45
 #define REW_COMBO_MAX_LEVEL 5
 /* Aim jitter: penalize yaw-step changes scaled by REW_TURN_JITTER_SCALE
  * (step change / max bin, clamped 0..1). Steady tracking costs ~0; rapid

@@ -350,7 +350,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards crit_fall: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
-        REW_CHECK(ra>14.4f && ra<14.6f, "falling hit pays crit damage + crit bonus");
+        REW_CHECK(ra>13.4f && ra<13.6f, "falling hit pays crit damage (no flat crit bonus)");
         REW_CHECK(sim.b.health==11.0f, "crit deals 1.5x damage (9)");
 
         /* 6k. rising control: A hits B while airborne but rising (vy>0) -> no crit.
@@ -413,7 +413,21 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_paid: ra=%.3f timer=%d\n", ra, sim.a.jump_setup_timer);
-        REW_CHECK(ra>10.7f && ra<10.85f && sim.a.jump_setup_timer==0, "setup bonus paid on connecting hit");
+        REW_CHECK(ra>10.4f && ra<10.6f && sim.a.jump_setup_timer==0, "non-crit hit consumes setup without paying it");
+        /* land, jump again, and connect with a falling crit: setup pays now */
+        for(int k=0;k<15 && !sim.a.on_ground;k++){
+            rw_idle(aa,0); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+        }
+        rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* takeoff arms again */
+        REW_CHECK(sim.a.jump_setup_timer>0, "second takeoff re-arms setup (control)");
+        sim.a.vy=-3.f; sim.a.attack_cd=0; sim.b.hurt_time=0; sim.b.yaw_deg=90.f;
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* falling crit connects */
+        printf("rewards jump_setup_crit: ra=%.3f timer=%d b_hp=%.1f\n", ra, sim.a.jump_setup_timer, sim.b.health);
+        REW_CHECK(ra>14.7f && ra<14.9f && sim.a.jump_setup_timer==0, "setup bonus paid on connecting crit");
+        REW_CHECK(sim.b.health==5.0f, "rising hit (6) + crit (9) damage total (control)");
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
@@ -515,8 +529,8 @@ static int cmd_selftest(void){
         }
         printf("rewards combo: hit1=%.3f hit2=%.3f hit3=%.3f combo=%d\n", hit_ra[0],hit_ra[1],hit_ra[2],sim.a.combo);
         REW_CHECK(sim.a.combo==3, "three untouched hits build combo of 3");
-        REW_CHECK(hit_ra[1]-hit_ra[0]>1.9f && hit_ra[1]-hit_ra[0]<2.1f, "second hit: patient + combo level 2");
-        REW_CHECK(hit_ra[2]-hit_ra[1]>0.9f && hit_ra[2]-hit_ra[1]<1.1f, "third hit: combo escalates by one level");
+        REW_CHECK(hit_ra[1]-hit_ra[0]>2.9f && hit_ra[1]-hit_ra[0]<3.1f, "second hit: patient + combo level 2");
+        REW_CHECK(hit_ra[2]-hit_ra[1]>1.9f && hit_ra[2]-hit_ra[1]<2.1f, "third hit: combo escalates by one level");
         /* break: B (now facing A) hits A once */
         sim.b.yaw_deg=-90.f; sim.b.attack_cd=0;
         rw_idle(aa,0); rw_idle(ab,1);
@@ -534,7 +548,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards combo_break: post_break_hit=%.3f combo=%d\n", ra, sim.a.combo);
         REW_CHECK(sim.a.combo==1, "first hit after break restarts combo at 1");
-        REW_CHECK(hit_ra[2]-ra>1.9f && hit_ra[2]-ra<2.1f, "post-break hit loses exactly the combo level-3 bonus");
+        REW_CHECK(hit_ra[2]-ra>3.9f && hit_ra[2]-ra<4.1f, "post-break hit loses exactly the combo level-3 bonus");
 
         /* 6v. crits don't build combos: two falling crits in a row leave the
          * combo at 0 and pay no combo bonus; a grounded hit after them still
@@ -545,7 +559,7 @@ static int cmd_selftest(void){
             sim.a.on_ground=0; sim.a.y=1.5f; sim.a.vy=-3.f; sim.a.attack_cd=0; sim.b.hurt_time=0;
             rw_idle(aa,1); rw_idle(ab,0);
             sim_step(&sim,aa,ab,&ra,&rb);
-            if(c==1) REW_CHECK(ra>15.4f && ra<15.6f, "second crit pays no combo bonus");
+            if(c==1) REW_CHECK(ra>14.4f && ra<14.6f, "second crit pays no combo bonus");
         }
         printf("rewards crit_no_combo: combo=%d b_hp=%.1f\n", sim.a.combo, sim.b.health);
         REW_CHECK(sim.a.combo==0, "crits do not build combo");
@@ -569,7 +583,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb); /* the crit */
         printf("rewards hybrid_crit: ra=%.3f combo=%d\n", ra, sim.a.combo);
-        REW_CHECK(ra>15.4f && ra<15.6f, "crit mid-chain pays no combo bonus");
+        REW_CHECK(ra>14.4f && ra<14.6f, "crit mid-chain pays no combo bonus");
         REW_CHECK(sim.a.combo==0, "crit breaks the combo chain");
         while(sim.a.attack_cd>0 || sim.b.hurt_time>0){
             sim.b.yaw_deg=90.f;
@@ -596,6 +610,46 @@ static int cmd_selftest(void){
         printf("rewards range: idle_far=%.3f closing=%.3f\n", ra_idle_far, ra);
         REW_CHECK(ra_idle_far<-0.005f && ra_idle_far>-0.02f, "idling out of striking range pays range penalty");
         REW_CHECK(ra>ra_idle_far+0.001f, "closing distance pays base approach shaping");
+
+        /* 6y. stuck strafing: holding strafe-right while engaged is free for
+         * the 30-tick grace streak, then charged per tick; flipping direction
+         * resets the streak. Positions/velocities reset each tick to isolate
+         * the streak term (facing shaping is a constant +0.019/tick here). */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        float ra10=0.f, ra35=0.f;
+        for(int k=0;k<35;k++){
+            sim.a.x=0.f; sim.a.z=0.f; sim.a.yaw_deg=90.f; sim.a.vx=0.f; sim.a.vz=0.f;
+            sim.b.yaw_deg=90.f;
+            rw_idle(aa,0); aa[ACT_STRAFE]=2; rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+            if(k==9) ra10=ra;
+            if(k==34) ra35=ra;
+        }
+        printf("rewards stuck_strafe: tick10=%.3f tick35=%.3f streak=%d\n", ra10, ra35, sim.a.strafe_dir_ticks);
+        REW_CHECK(ra10>0.01f && ra10<0.03f, "strafe streak within grace pays no stuck penalty (control)");
+        REW_CHECK(ra35<ra10-0.015f, "holding one strafe direction past grace is penalized");
+        sim.a.x=0.f; sim.a.z=0.f; sim.a.yaw_deg=90.f; sim.a.vx=0.f; sim.a.vz=0.f;
+        sim.b.yaw_deg=90.f;
+        rw_idle(aa,0); aa[ACT_STRAFE]=0; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        REW_CHECK(ra>0.01f, "flipping strafe direction resets the streak");
+
+        /* 6z. sprint-closing: identical first closing tick, sprint on vs off.
+         * Sprint pays +0.03 (accel clamp makes first-tick displacement equal,
+         * so the difference isolates the sprint bonus). */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,-90.f,20.f);
+        rw_idle(aa,0); aa[ACT_MOVE]=2; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        float ra_walk=ra;
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,-90.f,20.f);
+        rw_idle(aa,0); aa[ACT_MOVE]=2; aa[ACT_SPRINT]=1; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards sprint_close: walk=%.3f sprint=%.3f sprint_active=%d\n", ra_walk, ra, sim.a.sprint_active);
+        REW_CHECK(sim.a.sprint_active==1, "sprint forward engages sprint_active (control)");
+        REW_CHECK(ra-ra_walk>0.025f && ra-ra_walk<0.035f, "sprinting while closing pays sprint-close bonus");
     }
 #undef REW_CHECK
 

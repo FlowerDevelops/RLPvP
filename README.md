@@ -66,19 +66,21 @@ Looked up from Fabric's official pages:
 - `+1.0 * damage dealt`
 - `-1.0 * damage taken` (getting hit hurts, so not getting hit pays off directly)
 - `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward), plus `+0.5` for a precise hit (`REW_PRECISE_HIT_BONUS`, landed at facing dot ≥ 0.94)
-- `+1.0` per crit (`REW_CRIT_BONUS`): a hit landed while falling (airborne, `vy < 0`) **and not sprinting** deals `1.5×` damage (9.0), mirroring vanilla crits (sprinting blocks crits, so sprint must be released for the falling hit) — jump-attacks pay to time, but no longer dominate grounded pressure
+- crits carry **no flat bonus** (`REW_CRIT_BONUS = 0`): a hit landed while falling (airborne, `vy < 0`) **and not sprinting** deals `1.5×` damage (9.0), mirroring vanilla crits (sprinting blocks crits, so sprint must be released for the falling hit) — the multiplied damage is the whole payoff, which keeps crit spam from dominating grounded combos
 - `+0.25` for a jump-attack setup (`REW_JUMP_ATTACK_BONUS`): jumping off while in striking range facing the opponent **arms** the bonus, paid only if a hit lands within 15 ticks (the feedforward obs cannot see `vy`, so credit attaches to the takeoff→hit sequence); takeoffs without the setup conditions cost `-0.2` (`REW_JUMP_WASTE_PENALTY`) — hopping in place without connecting earns nothing
 - `+3.0` for hitting while the opponent is out of reach (`REW_SAFE_HIT_BONUS`): the opponent could not hit back that tick because their attack is on cooldown, they are facing away outside the attack cone, or you are in hurt i-frames
 - `+2.0` for hit-and-disengage (`REW_DISENGAGE_BONUS`): land a hit, then leave the opponent's attack range within 12 ticks without taking damage (cancelled if you get hit first)
 - `+2.0` for dodging (`REW_DODGE_BONUS`): the opponent swings and misses at near-striking range (within `attack_range + 1.0`) while you are not in hurt i-frames and you had landed a hit recently; the range + recent-hit gates stop pacifist farming it without fighting
 - `+1.0` for a patient strike (`REW_PATIENT_HIT_BONUS`): a landed hit with no attack presses during the preceding cooldown, plus `+0.02`/tick for waiting ready — on cooldown, in striking range facing the opponent, not pressing (spacing discipline)
-- combo `+1.0` per level (`REW_COMBO_BONUS_PER_LEVEL`, capped at level 5): consecutive grounded untouched hits within 30 ticks escalate (up to +5/hit); taking a hit **or landing a crit** breaks the chain — sustained grounded pressure is its own payoff path, crits are a separate one
+- combo `+2.0` per level (`REW_COMBO_BONUS_PER_LEVEL`, capped at level 5): consecutive grounded untouched hits within 45 ticks escalate (up to +10/hit); taking a hit **or landing a crit** breaks the chain — sustained grounded pressure is its own payoff path, crits are a separate one
 - `-0.5` per whiffed swing (`REW_WHiff_PENALTY`) and `-0.05` per attack pressed during cooldown (`REW_EARLY_PRESS_PENALTY`) — strike only when aligned and ready (hit spacing); the client also spaces pulses to the held weapon's real full-charge delay
 - aim-jitter penalty (up to `-0.06`/tick, scaled by this tick's yaw-step change) so steady tracking beats direction-flipping; precise-aim shaping is cubic in facing dot and paid only in striking range
 - `+5.0` win / `-5.0` loss, plus on a kill win up to `+2.0` scaled by the winner's remaining health and `+3.0` more for a flawless win (no damage taken all episode)
 - small ±1.25 for timeout health advantage (timeout wins get no kill-win bonuses)
 - `-0.001` per tick (anti-stall)
 - `-0.01`/tick while the opponent is out of striking range (`REW_RANGE_PENALTY`, never fades) plus small distance-closing shaping: the aim bonus (`aim_distance_scale_initial=0.01`) fades over training, but base approach shaping never does — passivity at range is never free
+- `+0.03`/tick for sprinting toward the opponent while actually closing out-of-range distance (`REW_SPRINT_CLOSE_BONUS`, gated on closing so orbiting can't farm it) — sprinting to engage must pay, or greedy deployment never sprints
+- `-0.02`/tick for holding one strafe direction past 30 ticks while engaged (`REW_STRAFE_STUCK_PENALTY`) — one-way orbiting is predictable; flips reset the streak
 
 The canonical constants are in `shared/spec.h` and `shared/spec.json`. The C trainer and Java mod both use the same values.
 

@@ -184,18 +184,31 @@ static void combo_reward(Fighter *f, float dealt, float taken, int crit, float *
  * the opponent (and not sprinting) arms the setup bonus, paid only if a hit
  * lands within the window -- hopping in place without connecting earns
  * nothing. Any other takeoff is charged as wasted. */
-static void jump_setup_tick(Fighter *f, int gnd_pre, float dist, float facing, float dealt, float *rew){
+static void jump_setup_tick(Fighter *f, int gnd_pre, float dist, float facing, float dealt, int crit, float *rew){
     if(gnd_pre && !f->on_ground){
         if(!f->sprint_active && dist<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing>0.5f){
             f->jump_setup_timer = REW_JUMP_SETUP_WINDOW_TICKS;
-            if(dealt>0.f){ *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
+            if(dealt>0.f){ if(crit) *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
         } else {
             *rew -= REW_JUMP_WASTE_PENALTY;
         }
         return;
     }
-    if(dealt>0.f && f->jump_setup_timer>0){ *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
+    /* Setup pays only when the connecting hit is actually a crit; any
+     * connecting hit consumes the pending setup. */
+    if(dealt>0.f && f->jump_setup_timer>0){ if(crit) *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
     else if(f->jump_setup_timer>0){ if(--f->jump_setup_timer<=0) f->jump_setup_timer=0; }
+}
+
+/* Stuck-strafe bookkeeping: penalize holding one strafe direction past a
+ * grace streak while engaged (in/near striking range facing opponent) --
+ * one-way orbiting is predictable and exploitable. */
+static void strafe_stuck_tick(Fighter *f, int act_strafe, float dist, float facing, float *rew){
+    int dir = (act_strafe==0) ? -1 : (act_strafe==2 ? 1 : 0);
+    if(dir!=0 && dir==f->strafe_dir) f->strafe_dir_ticks++;
+    else if(dir!=0){ f->strafe_dir=dir; f->strafe_dir_ticks=1; }
+    else f->strafe_dir_ticks=0;
+    if(f->strafe_dir_ticks>REW_STRAFE_STUCK_TICKS && dist<=ATTACK_RANGE+1.0f && facing>0.5f) *rew -= REW_STRAFE_STUCK_PENALTY;
 }
 
 void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
@@ -332,6 +345,10 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Staying out of striking range bleeds: closing distance is always worth
      * something, so passivity at range is never free. */
     if(dist_now>ATTACK_RANGE){ ra -= REW_RANGE_PENALTY; rb -= REW_RANGE_PENALTY; }
+    /* Sprinting toward the opponent while closing out-of-range distance
+     * pays per tick (gated on actually closing, so orbiting cannot farm it). */
+    if(s->a.sprint_active && dist_now>ATTACK_RANGE && (prev_dist-dist_now)>0.05f) ra += REW_SPRINT_CLOSE_BONUS;
+    if(s->b.sprint_active && dist_now>ATTACK_RANGE && (prev_dist-dist_now)>0.05f) rb += REW_SPRINT_CLOSE_BONUS;
 
     /* Landing a hit: flat bonus per hit, on top of the per-damage reward. */
     if(dmg_a>0.f) ra += REW_HIT_BONUS;
@@ -364,12 +381,14 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     if(b_cd_now>0 && act_b[ACT_ATTACK]!=1 && dist_now<=ATTACK_RANGE && facing_dot_to(&s->b,&s->a)>=ATTACK_MIN_FACING_DOT) rb += REW_WAIT_READY_BONUS;
     /* Crit setup: takeoff arms a bonus paid only when a hit lands shortly
      * after (see jump_setup_tick); wasted takeoffs are charged instead. */
-    jump_setup_tick(&s->a, a_gnd_pre, dist_now, facing_dot_to(&s->a,&s->b), dmg_a, &ra);
-    jump_setup_tick(&s->b, b_gnd_pre, dist_now, facing_dot_to(&s->b,&s->a), dmg_b, &rb);
+    jump_setup_tick(&s->a, a_gnd_pre, dist_now, facing_dot_to(&s->a,&s->b), dmg_a, crit_a, &ra);
+    jump_setup_tick(&s->b, b_gnd_pre, dist_now, facing_dot_to(&s->b,&s->a), dmg_b, crit_b, &rb);
     /* Aim jitter: penalize yaw-step changes. Steady tracking costs ~0 while
      * rapid direction flips (jittery aim) cost per flip. */
     ra -= REW_TURN_JITTER_SCALE * clampf(fabsf(s->a.last_yaw_step - s->a.prev_yaw_step)/TURN_DEG_PER_TICK, 0.f, 1.f);
     rb -= REW_TURN_JITTER_SCALE * clampf(fabsf(s->b.last_yaw_step - s->b.prev_yaw_step)/TURN_DEG_PER_TICK, 0.f, 1.f);
+    strafe_stuck_tick(&s->a, act_a[ACT_STRAFE], dist_now, facing_dot_to(&s->a,&s->b), &ra);
+    strafe_stuck_tick(&s->b, act_b[ACT_STRAFE], dist_now, facing_dot_to(&s->b,&s->a), &rb);
     /* Hitting while the opponent is out of reach: they could not hit back
      * this tick (on cooldown, facing away, or attacker in hurt i-frames). */
     if(dmg_a>0.f && !b_can_hit_a) ra += REW_SAFE_HIT_BONUS;
@@ -460,9 +479,11 @@ void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
     else if(right_dot < -0.03f) out[ACT_TURN]=tc-1;
     else out[ACT_TURN]=tc;
 
-    /* move: close distance if far, back up a bit if too close */
-    if(dist > 2.8f) { out[ACT_MOVE]=2; out[ACT_SPRINT]=1; }
-    else if(dist < 1.6f) { out[ACT_MOVE]=0; out[ACT_SPRINT]=0; }
+    /* move: hold a spacing band (~2.7-3.2) like a player controlling range --
+     * rush in from far, ease off when the opponent is at touching distance */
+    if(dist > 4.5f) { out[ACT_MOVE]=2; out[ACT_SPRINT]=1; }
+    else if(dist > 3.2f) { out[ACT_MOVE]=2; out[ACT_SPRINT]=0; }
+    else if(dist < 2.7f) { out[ACT_MOVE]=0; out[ACT_SPRINT]=0; }
     else { out[ACT_MOVE]=1; out[ACT_SPRINT]=0; }
 
     /* strafe circle */
