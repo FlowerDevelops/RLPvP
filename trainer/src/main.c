@@ -398,21 +398,27 @@ static int cmd_selftest(void){
         printf("rewards early_press: ra=%.3f rb=%.3f\n", ra,rb);
         REW_CHECK(ra>-0.06f && ra<0.0f, "attack pressed on cooldown penalized");
 
-        /* 6o. jump-attack setup: A jumps off in striking range facing B.
-         * ra = +0.5 setup + 0.02 facing - 0.001 ~= 0.519, A airborne.
-         * Far control (dist 6): no setup bonus, no facing (out of range). */
+        /* 6o. jump-attack setup: takeoff in striking range facing B arms the
+         * bonus but pays nothing yet; it pays on the connecting hit next tick.
+         * Tick1 ra ~= 0.019 (facing only), tick2 hit ra ~= 10.269 incl. +0.25.
+         * Far control (dist 6): takeoff charged as wasted + range penalty. */
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
-        printf("rewards jump_setup: ra=%.3f a_on_ground=%d\n", ra, sim.a.on_ground);
-        REW_CHECK(ra>0.2f && ra<0.35f && sim.a.on_ground==0, "jump takeoff in range facing opponent pays setup bonus");
+        printf("rewards jump_setup_armed: ra=%.3f a_on_ground=%d timer=%d\n", ra, sim.a.on_ground, sim.a.jump_setup_timer);
+        REW_CHECK(sim.a.on_ground==0 && sim.a.jump_setup_timer>0, "jump takeoff in range arms setup bonus");
+        REW_CHECK(ra>-0.05f && ra<0.1f, "no setup pay on takeoff tick (hop-farm guard)");
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards jump_setup_paid: ra=%.3f timer=%d\n", ra, sim.a.jump_setup_timer);
+        REW_CHECK(ra>10.2f && ra<10.35f && sim.a.jump_setup_timer==0, "setup bonus paid on connecting hit");
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_far: ra=%.3f\n", ra);
-        REW_CHECK(ra>-0.05f && ra<0.05f, "no jump setup bonus from far away");
+        REW_CHECK(ra>-0.09f && ra<-0.03f, "far jump takeoff charged as wasted");
 
         /* 6p. jitter: steady -9deg turn vs flip to +9deg (prev step -9).
          * Flip must pay the yaw-change penalty (~0.03) over the steady tick. */
@@ -568,6 +574,21 @@ static int cmd_selftest(void){
         printf("rewards hybrid_resume: ra=%.3f combo=%d b_hp=%.1f\n", ra, sim.a.combo, sim.b.health);
         REW_CHECK(sim.a.combo==3, "grounded hit after crit resumes combo chain");
         REW_CHECK(ra>12.9f && ra<13.1f, "resumed grounded hit pays combo level 3");
+
+        /* 6x. range penalty + approach: idling at dist 6 bleeds -0.01/tick;
+         * closing distance earns base approach shaping on top (never fades). */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,-90.f,20.f);
+        rw_idle(aa,0); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        float ra_idle_far=ra;
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,-90.f,20.f);
+        rw_idle(aa,0); aa[ACT_MOVE]=2; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards range: idle_far=%.3f closing=%.3f\n", ra_idle_far, ra);
+        REW_CHECK(ra_idle_far<-0.005f && ra_idle_far>-0.02f, "idling out of striking range pays range penalty");
+        REW_CHECK(ra>ra_idle_far+0.001f, "closing distance pays base approach shaping");
     }
 #undef REW_CHECK
 

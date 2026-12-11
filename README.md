@@ -67,7 +67,7 @@ Looked up from Fabric's official pages:
 - `-1.0 * damage taken` (getting hit hurts, so not getting hit pays off directly)
 - `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward)
 - `+1.0` per crit (`REW_CRIT_BONUS`): a hit landed while falling (airborne, `vy < 0`) **and not sprinting** deals `1.5×` damage (9.0), mirroring vanilla crits (sprinting blocks crits, so sprint must be released for the falling hit) — jump-attacks pay to time, but no longer dominate grounded pressure
-- `+0.25` for a jump-attack setup (`REW_JUMP_ATTACK_BONUS`): jumping off while in striking range facing the opponent (the feedforward obs cannot see `vy`, so the takeoff itself is rewarded — credit lands on the jump action)
+- `+0.25` for a jump-attack setup (`REW_JUMP_ATTACK_BONUS`): jumping off while in striking range facing the opponent **arms** the bonus, paid only if a hit lands within 15 ticks (the feedforward obs cannot see `vy`, so credit attaches to the takeoff→hit sequence); takeoffs without the setup conditions cost `-0.05` (`REW_JUMP_WASTE_PENALTY`) — hopping in place without connecting earns nothing
 - `+3.0` for hitting while the opponent is out of reach (`REW_SAFE_HIT_BONUS`): the opponent could not hit back that tick because their attack is on cooldown, they are facing away outside the attack cone, or you are in hurt i-frames
 - `+2.0` for hit-and-disengage (`REW_DISENGAGE_BONUS`): land a hit, then leave the opponent's attack range within 12 ticks without taking damage (cancelled if you get hit first)
 - `+2.0` for dodging (`REW_DODGE_BONUS`): the opponent swings and misses at near-striking range (within `attack_range + 1.0`) while you are not in hurt i-frames and you had landed a hit recently; the range + recent-hit gates stop pacifist farming it without fighting
@@ -78,7 +78,7 @@ Looked up from Fabric's official pages:
 - `+5.0` win / `-5.0` loss, plus on a kill win up to `+2.0` scaled by the winner's remaining health and `+3.0` more for a flawless win (no damage taken all episode)
 - small ±1.25 for timeout health advantage (timeout wins get no kill-win bonuses)
 - `-0.001` per tick (anti-stall)
-- small distance-closing shaping (`aim_distance_scale_initial=0.01`) faded over training (disabled/faded to near-zero in long training)
+- `-0.01`/tick while the opponent is out of striking range (`REW_RANGE_PENALTY`, never fades) plus small distance-closing shaping: the aim bonus (`aim_distance_scale_initial=0.01`) fades over training, but base approach shaping never does — passivity at range is never free
 
 The canonical constants are in `shared/spec.h` and `shared/spec.json`. The C trainer and Java mod both use the same values.
 

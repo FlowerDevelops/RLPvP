@@ -75,6 +75,9 @@ public final class Spec {
     public static final float REW_CRIT_BONUS = 1.0f;         // per crit landed (falling hit), on top of scaled damage
     public static final float REW_JUMP_ATTACK_BONUS = 0.25f; // jump takeoff in striking range facing opponent (crit setup)
     public static final float REW_JUMP_RANGE_MARGIN = 1.0f;
+    public static final int REW_JUMP_SETUP_WINDOW_TICKS = 15; // paid only if a hit lands in window after takeoff
+    public static final float REW_JUMP_WASTE_PENALTY = 0.05f; // jump without setup conditions
+    public static final float REW_RANGE_PENALTY = 0.01f;      // per tick while opponent out of striking range
     public static final float REW_WHiff_PENALTY = 0.25f;     // swing consumed cooldown but dealt no damage
     public static final float REW_EARLY_PRESS_PENALTY = 0.05f; // attack pressed while on cooldown (wasted)
     public static final float REW_TURN_JITTER_SCALE = 0.06f; // max penalty scaled by yaw-step change this tick

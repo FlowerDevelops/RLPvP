@@ -173,6 +173,24 @@ static void combo_reward(Fighter *f, float dealt, float taken, int crit, float *
     }
 }
 
+/* Jump-setup bookkeeping for one fighter: a takeoff in striking range facing
+ * the opponent (and not sprinting) arms the setup bonus, paid only if a hit
+ * lands within the window -- hopping in place without connecting earns
+ * nothing. Any other takeoff is charged as wasted. */
+static void jump_setup_tick(Fighter *f, int gnd_pre, float dist, float facing, float dealt, float *rew){
+    if(gnd_pre && !f->on_ground){
+        if(!f->sprint_active && dist<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing>0.5f){
+            f->jump_setup_timer = REW_JUMP_SETUP_WINDOW_TICKS;
+            if(dealt>0.f){ *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
+        } else {
+            *rew -= REW_JUMP_WASTE_PENALTY;
+        }
+        return;
+    }
+    if(dealt>0.f && f->jump_setup_timer>0){ *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
+    else if(f->jump_setup_timer>0){ if(--f->jump_setup_timer<=0) f->jump_setup_timer=0; }
+}
+
 void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     const Fighter *self = (who==1)?&s->a:&s->b;
     const Fighter *opp  = (who==1)?&s->b:&s->a;
@@ -286,6 +304,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     rb += dmg_a * REW_DAMAGE_TAKEN;
     ra += REW_TIME_PENALTY;
     rb += REW_TIME_PENALTY;
+    /* Staying out of striking range bleeds: closing distance is always worth
+     * something, so passivity at range is never free. */
+    if(dist_now>ATTACK_RANGE){ ra -= REW_RANGE_PENALTY; rb -= REW_RANGE_PENALTY; }
 
     /* Landing a hit: flat bonus per hit, on top of the per-damage reward. */
     if(dmg_a>0.f) ra += REW_HIT_BONUS;
@@ -313,11 +334,10 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
      * and not pressing attack -- holding spacing until the hit is due. */
     if(a_cd_now>0 && act_a[ACT_ATTACK]!=1 && dist_now<=ATTACK_RANGE && facing_dot_to(&s->a,&s->b)>=ATTACK_MIN_FACING_DOT) ra += REW_WAIT_READY_BONUS;
     if(b_cd_now>0 && act_b[ACT_ATTACK]!=1 && dist_now<=ATTACK_RANGE && facing_dot_to(&s->b,&s->a)>=ATTACK_MIN_FACING_DOT) rb += REW_WAIT_READY_BONUS;
-    /* Crit setup: jumping off in striking range facing the opponent. The
-     * feedforward obs cannot distinguish rising from falling (no vy), so
-     * reward the takeoff itself -- credit lands exactly on the jump action. */
-    if(a_gnd_pre && !s->a.on_ground && !s->a.sprint_active && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->a,&s->b)>0.5f) ra += REW_JUMP_ATTACK_BONUS;
-    if(b_gnd_pre && !s->b.on_ground && !s->b.sprint_active && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->b,&s->a)>0.5f) rb += REW_JUMP_ATTACK_BONUS;
+    /* Crit setup: takeoff arms a bonus paid only when a hit lands shortly
+     * after (see jump_setup_tick); wasted takeoffs are charged instead. */
+    jump_setup_tick(&s->a, a_gnd_pre, dist_now, facing_dot_to(&s->a,&s->b), dmg_a, &ra);
+    jump_setup_tick(&s->b, b_gnd_pre, dist_now, facing_dot_to(&s->b,&s->a), dmg_b, &rb);
     /* Aim jitter: penalize yaw-step changes. Steady tracking costs ~0 while
      * rapid direction flips (jittery aim) cost per flip. */
     ra -= REW_TURN_JITTER_SCALE * clampf(fabsf(s->a.last_yaw_step - s->a.prev_yaw_step)/TURN_DEG_PER_TICK, 0.f, 1.f);
@@ -341,10 +361,12 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     {
         float new_dist = dist_now;
         float delta = prev_dist - new_dist; /* positive when closer */
-        /* Approach shaping (fades with aim_dist_scale). */
-        if(s->aim_dist_scale > 0.f){
-            ra += clampf(delta, -0.2f, 0.2f) * (s->aim_dist_scale + REW_APPROACH_SCALE);
-            rb += clampf(-delta, -0.2f, 0.2f) * (s->aim_dist_scale + REW_APPROACH_SCALE);
+        /* Approach shaping: the aim bonus fades with aim_dist_scale, but the
+         * base approach term never fades -- closing distance always pays. */
+        {
+            float app = REW_APPROACH_SCALE + s->aim_dist_scale;
+            ra += clampf(delta, -0.2f, 0.2f) * app;
+            rb += clampf(-delta, -0.2f, 0.2f) * app;
         }
         /* Facing shaping: reward looking at opponent (small). */
         float ax=s->b.x-s->a.x, az=s->b.z-s->a.z; float da=sqrtf(ax*ax+az*az);

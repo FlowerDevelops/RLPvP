@@ -75,10 +75,18 @@
  * damage reward, so jump-attacks pay to time. */
 #define REW_CRIT_BONUS 1.0f
 /* Jumping off while in striking range facing the opponent: crit setup. The
- * policy cannot observe vy (rising vs falling is aliased), so reward the
- * takeoff itself -- credit lands exactly on the jump action. */
+ * policy cannot observe vy (rising vs falling is aliased), so a takeoff arms
+ * this bonus -- but it is only PAID if a hit lands within the window, so
+ * hopping in place without connecting earns nothing. */
 #define REW_JUMP_ATTACK_BONUS 0.25f
+#define REW_JUMP_SETUP_WINDOW_TICKS 15
 #define REW_JUMP_RANGE_MARGIN 1.0f
+/* Jumping without the setup conditions (out of range / not facing / sprinting) */
+#define REW_JUMP_WASTE_PENALTY 0.05f
+/* Per-tick penalty while the opponent is out of striking range: closing
+ * distance is always worth something (never fades), so a passive policy
+ * cannot idle at range for free. */
+#define REW_RANGE_PENALTY 0.01f
 /* Whiffed swing (cooldown consumed, no damage): aim/spacing discipline. */
 #define REW_WHiff_PENALTY 0.25f
 /* Attack pressed while still on cooldown (wasted press): learn to strike

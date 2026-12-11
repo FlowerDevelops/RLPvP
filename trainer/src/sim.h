@@ -20,6 +20,7 @@ typedef struct {
     int combo_timer;       /* ticks left to continue the combo */
     int pressed_early;     /* pressed attack during cooldown since last swing */
     int has_swung;         /* has swung at least once this episode */
+    int jump_setup_timer;  /* ticks left for a post-takeoff hit to pay the jump-setup bonus */
     float last_yaw_step;   /* yaw step applied last tick, deg (aim-jitter penalty) */
     float prev_yaw_step;   /* yaw step applied the tick before last, deg */
 } Fighter;
