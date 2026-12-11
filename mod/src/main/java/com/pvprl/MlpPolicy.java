@@ -19,7 +19,7 @@ import java.util.Random;
  *   float[H2] b2
  *   float[3][H2] wm, float[3] bm
  *   float[3][H2] ws, float[3] bs
- *   float[3][H2] wt, float[3] bt
+ *   float[5][H2] wt, float[5] bt   (quantized yaw: hard_left,left,none,right,hard_right)
  *   float[2][H2] wj, float[2] bj
  *   float[2][H2] wsp, float[2] bsp
  *   float[2][H2] wa, float[2] ba
@@ -43,8 +43,8 @@ public final class MlpPolicy {
     public final float[] bm = new float[3];
     public final float[][] ws = new float[3][H2];
     public final float[] bs = new float[3];
-    public final float[][] wt = new float[3][H2];
-    public final float[] bt = new float[3];
+    public final float[][] wt = new float[5][H2];
+    public final float[] bt = new float[5];
     public final float[][] wj = new float[2][H2];
     public final float[] bj = new float[2];
     public final float[][] wsp = new float[2][H2];
@@ -62,6 +62,13 @@ public final class MlpPolicy {
         if (magic != MAGIC || ver != VERSION) {
             throw new IOException("Bad actor file (magic/ver): " + Integer.toHexString(magic) + " v" + ver);
         }
+        int expectedFloats = (H1*Spec.OBS_DIM) + H1 + (H2*H1) + H2
+                + (3*H2) + 3 + (3*H2) + 3 + (Spec.HEAD_SIZES[2]*H2) + Spec.HEAD_SIZES[2]
+                + (2*H2) + 2 + (2*H2) + 2 + (2*H2) + 2;
+        int expectedBytes = 8 + expectedFloats * 4;
+        if (bytes.length != expectedBytes) {
+            throw new IOException("Actor file size mismatch (likely old checkpoint format). expected=" + expectedBytes + " got=" + bytes.length + " path=" + path);
+        }
         MlpPolicy p = new MlpPolicy();
         readMat(bb, p.w1, H1, Spec.OBS_DIM);
         readVec(bb, p.b1, H1);
@@ -69,7 +76,7 @@ public final class MlpPolicy {
         readVec(bb, p.b2, H2);
         readMat(bb, p.wm, 3, H2); readVec(bb, p.bm, 3);
         readMat(bb, p.ws, 3, H2); readVec(bb, p.bs, 3);
-        readMat(bb, p.wt, 3, H2); readVec(bb, p.bt, 3);
+        readMat(bb, p.wt, 5, H2); readVec(bb, p.bt, 5);
         readMat(bb, p.wj, 2, H2); readVec(bb, p.bj, 2);
         readMat(bb, p.wsp, 2, H2); readVec(bb, p.bsp, 2);
         readMat(bb, p.wa, 2, H2); readVec(bb, p.ba, 2);
@@ -93,7 +100,7 @@ public final class MlpPolicy {
         forwardTrunk(obs, h1, h2);
         int move = argmax(logits(h2, wm, bm, 3));
         int strafe = argmax(logits(h2, ws, bs, 3));
-        int turn = argmax(logits(h2, wt, bt, 3));
+        int turn = argmax(logits(h2, wt, bt, 5));
         int jump = argmax(logits(h2, wj, bj, 2));
         int sprint = argmax(logits(h2, wsp, bsp, 2));
         int attack = argmax(logits(h2, wa, ba, 2));
@@ -106,7 +113,7 @@ public final class MlpPolicy {
         forwardTrunk(obs, h1, h2);
         int move = sample(softmax(logits(h2, wm, bm, 3)));
         int strafe = sample(softmax(logits(h2, ws, bs, 3)));
-        int turn = sample(softmax(logits(h2, wt, bt, 3)));
+        int turn = sample(softmax(logits(h2, wt, bt, 5)));
         int jump = sample(softmax(logits(h2, wj, bj, 2)));
         int sprint = sample(softmax(logits(h2, wsp, bsp, 2)));
         int attack = sample(softmax(logits(h2, wa, ba, 2)));

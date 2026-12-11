@@ -101,7 +101,8 @@ int run_bridge(const char *checkpoint_path, const char *save_path, int do_online
             ForwardCache cache; actor_forward(&actor, obs, &cache);
             /* fill action and logp for that action */
             const float *probs_arr[6] = {cache.prob_move,cache.prob_strafe,cache.prob_turn,cache.prob_jump,cache.prob_sprint,cache.prob_attack};
-            float logp=0.f; for(int i=0;i<6;i++){ int aidx=action[i]; int n=(i==0?3:i==1?3:i==2?3:2); if(aidx<0)aidx=0; if(aidx>=n)aidx=n-1; logp+=logf(fmaxf(probs_arr[i][aidx],1e-8f)); }
+            const int ns[6] = {ACT_MOVE_N, ACT_STRAFE_N, ACT_TURN_N, ACT_JUMP_N, ACT_SPRINT_N, ACT_ATTACK_N};
+            float logp=0.f; for(int i=0;i<6;i++){ int aidx=action[i]; int n=ns[i]; if(aidx<0)aidx=0; if(aidx>=n)aidx=n-1; logp+=logf(fmaxf(probs_arr[i][aidx],1e-8f)); }
             float val=0.f, h1[H1],z1[H1],h2[H2],z2[H2]; critic_forward(&critic, obs, &val, h1,z1,h2,z2);
             rollout_add(&roll, obs, action, reward, done, val, logp);
             total_steps++;

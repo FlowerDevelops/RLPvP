@@ -11,9 +11,12 @@ public final class ScriptedPolicy {
         double facingDot = obs[Spec.O_FACING_DOT];
         float selfCd = obs[Spec.O_SELF_CD];
 
-        int turn = 1;
-        if (relRight > 0.25) turn = 2;
-        else if (relRight < -0.25) turn = 0;
+        // Quantized turn: 0=hard_left,1=left,2=none,3=right,4=hard_right
+        int turn = 2;
+        if (relRight > 0.8) turn = 4;
+        else if (relRight > 0.25) turn = 3;
+        else if (relRight < -0.8) turn = 0;
+        else if (relRight < -0.25) turn = 1;
 
         int move = 1;
         int sprint = 0;

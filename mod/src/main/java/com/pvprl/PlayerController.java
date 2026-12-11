@@ -197,10 +197,10 @@ public final class PlayerController {
     }
 
     private void applyAction(Minecraft mc, LocalPlayer player, LivingEntity target, Action action) {
-        // Turn (limit to human-like rate)
+        // Turn (quantized mouse/aim yaw deltas)
         float yaw = player.getYRot();
-        if (action.turn() == 0) yaw -= Spec.TURN_DEG_PER_TICK;
-        else if (action.turn() == 2) yaw += Spec.TURN_DEG_PER_TICK;
+        int t = Math.max(0, Math.min(4, action.turn()));
+        yaw += Spec.TURN_BINS_DEG[t];
         player.setYRot(yaw);
         player.setYHeadRot(yaw);
 

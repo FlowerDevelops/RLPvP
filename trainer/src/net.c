@@ -35,6 +35,14 @@ void actor_init(Actor *a, unsigned int *seed){
     for(int i=0;i<ACT_JUMP_N;i++) for(int j=0;j<H2;j++) a->wj[i][j]=randn(seed)*sh;
     for(int i=0;i<ACT_SPRINT_N;i++) for(int j=0;j<H2;j++) a->wsp[i][j]=randn(seed)*sh;
     for(int i=0;i<ACT_ATTACK_N;i++) for(int j=0;j<H2;j++) a->wa[i][j]=randn(seed)*sh;
+
+    /* Bias toward sane defaults to avoid "spin forever" at initialization. */
+    a->bm[1] = 0.4f;    /* move: prefer none */
+    a->bs[1] = 0.4f;    /* strafe: prefer none */
+    a->bt[2] = 1.0f;    /* turn: strongly prefer no-turn initially (index 2 of 5) */
+    a->bj[0] = 0.6f;    /* jump: prefer no */
+    a->bsp[0] = 0.2f;   /* sprint: slight no */
+    a->ba[0] = 0.6f;    /* attack: prefer no until learned */
 }
 void critic_init(Critic *c, unsigned int *seed){
     memset(c,0,sizeof(*c));

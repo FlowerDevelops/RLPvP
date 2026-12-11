@@ -1,8 +1,7 @@
 package com.pvprl;
 
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 
 public final class ObservationBuilder {
@@ -12,7 +11,7 @@ public final class ObservationBuilder {
      * Build the canonical 18-dim observation for {@code self} looking at {@code opp}.
      * All values are normalized and relative to self's facing, matching the C simulator.
      */
-    public static float[] build(Mob self, Mob opp, ServerLevel level, ArenaManager.ArenaBounds arena) {
+    public static float[] build(LivingEntity self, LivingEntity opp, ServerLevel level, ArenaManager.ArenaBounds arena) {
         float[] out = new float[Spec.OBS_DIM];
 
         float yawDeg = self.getYRot();

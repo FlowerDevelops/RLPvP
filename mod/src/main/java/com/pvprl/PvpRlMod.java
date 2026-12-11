@@ -51,6 +51,12 @@ public final class PvpRlMod implements ModInitializer {
                 .then(Commands.literal("load")
                         .then(Commands.argument("path", StringArgumentType.greedyString())
                                 .executes(ctx -> load(ctx.getSource(), StringArgumentType.getString(ctx, "path")))))
+                .then(Commands.literal("connect")
+                        .then(Commands.argument("host", StringArgumentType.word())
+                                .then(Commands.argument("port", StringArgumentType.word())
+                                        .executes(ctx -> connect(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "host"),
+                                                Integer.parseInt(StringArgumentType.getString(ctx, "port")))))))
         );
     }
 
@@ -84,9 +90,11 @@ public final class PvpRlMod implements ModInitializer {
         ArenaManager.ArenaBounds arena = ArenaManager.setupArena(level, player);
         session = new PvpSession(server, level, arena, defaultCheckpoint);
 
-        PvpSession.OpponentMode mode = switch (modeStr.toLowerCase()) {
+        String ms = modeStr.toLowerCase();
+        PvpSession.OpponentMode mode = switch (ms) {
             case "scripted" -> PvpSession.OpponentMode.SCRIPTED;
             case "bridge" -> PvpSession.OpponentMode.BRIDGE;
+            case "player", "pvp", "players" -> PvpSession.OpponentMode.PLAYER_BOT;
             default -> PvpSession.OpponentMode.SELF_PLAY;
         };
         session.setMode(mode);
@@ -183,6 +191,22 @@ public final class PvpRlMod implements ModInitializer {
         session.resetStats();
         src.sendSuccess(() -> Component.literal("[pvprl] Stats reset."), false);
         return 1;
+    }
+
+    private static int connect(CommandSourceStack src, String host, int port) {
+        if (session == null) {
+            src.sendFailure(Component.literal("[pvprl] Start a session first (/pvprl start player)."));
+            return 0;
+        }
+        try {
+            TcpTrainerBridge b = new TcpTrainerBridge(host, port, 3000);
+            session.setTcpBridge(b);
+            src.sendSuccess(() -> Component.literal("[pvprl] Connected to trainer server " + host + ":" + port + " (online training enabled)"), false);
+            return 1;
+        } catch (Exception e) {
+            src.sendFailure(Component.literal("[pvprl] Connect failed: " + e.getMessage()));
+            return 0;
+        }
     }
 
     private static int load(CommandSourceStack src, String pathStr) {

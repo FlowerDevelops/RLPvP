@@ -12,13 +12,14 @@ public final class Spec {
     // Action heads: [move, strafe, turn, jump, sprint, attack]
     public static final int ACT_MOVE = 0;   // 0=back 1=none 2=forward
     public static final int ACT_STRAFE = 1; // 0=left 1=none 2=right
-    public static final int ACT_TURN = 2;   // 0=left 1=none 2=right
+    public static final int ACT_TURN = 2;   // 0=hard_left(-18) 1=left(-6) 2=none(0) 3=right(+6) 4=hard_right(+18)
     public static final int ACT_JUMP = 3;   // 0=no 1=yes
     public static final int ACT_SPRINT = 4; // 0=no 1=yes
     public static final int ACT_ATTACK = 5; // 0=no 1=yes
     public static final int ACT_HEADS = 6;
 
-    public static final int[] HEAD_SIZES = {3, 3, 3, 2, 2, 2};
+    // Head sizes: move, strafe, turn, jump, sprint, attack
+    public static final int[] HEAD_SIZES = {3, 3, 5, 2, 2, 2};
 
     // Observation indices
     public static final int O_REL_FWD = 0;
@@ -43,7 +44,9 @@ public final class Spec {
     // Sim/game constants (must match trainer)
     public static final float MAX_TICKS = 600f;
     public static final float ARENA_HALF_SIZE = 7.0f;
-    public static final float TURN_DEG_PER_TICK = 18.0f;
+    // Quantized mouse/aim turn bins (deg/tick) for ACT_TURN.
+    public static final float[] TURN_BINS_DEG = {-18.0f, -6.0f, 0.0f, 6.0f, 18.0f};
+    public static final float TURN_DEG_PER_TICK = 18.0f; // legacy max magnitude
     public static final float ATTACK_RANGE = 3.0f;
     public static final int ATTACK_COOLDOWN_TICKS = 10;
     public static final float ATTACK_DAMAGE = 6.0f;

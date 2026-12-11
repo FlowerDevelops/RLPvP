@@ -34,8 +34,12 @@ void sim_reset(Sim *s, unsigned int *seed, float aim_dist_scale){
 }
 
 static void fighter_step(Fighter *f, const int act[ACT_HEADS]){
-    if(act[ACT_TURN]==0) f->yaw_deg -= TURN_DEG_PER_TICK;
-    else if(act[ACT_TURN]==2) f->yaw_deg += TURN_DEG_PER_TICK;
+    /* Quantized mouse/aim yaw deltas: 0=hard_left,1=left,2=none,3=right,4=hard_right */
+    static const float k_turn_deg[ACT_TURN_N] = {-18.0f, -6.0f, 0.0f, 6.0f, 18.0f};
+    int t = act[ACT_TURN];
+    if(t < 0) t = 2;
+    if(t >= ACT_TURN_N) t = 2;
+    f->yaw_deg += k_turn_deg[t];
     if(f->yaw_deg > 180.f) f->yaw_deg -= 360.f;
     if(f->yaw_deg < -180.f) f->yaw_deg += 360.f;
 
@@ -166,11 +170,27 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     ra += REW_TIME_PENALTY;
     rb += REW_TIME_PENALTY;
 
-    if(s->aim_dist_scale > 0.f){
+    {
         float new_dist = dist2d(&s->a, &s->b);
         float delta = prev_dist - new_dist; /* positive when closer */
-        ra += clampf(delta, -0.2f, 0.2f) * s->aim_dist_scale;
-        rb += clampf(-delta, -0.2f, 0.2f) * s->aim_dist_scale;
+        /* Approach shaping (fades with aim_dist_scale). */
+        if(s->aim_dist_scale > 0.f){
+            ra += clampf(delta, -0.2f, 0.2f) * (s->aim_dist_scale + REW_APPROACH_SCALE);
+            rb += clampf(-delta, -0.2f, 0.2f) * (s->aim_dist_scale + REW_APPROACH_SCALE);
+        }
+        /* Facing shaping: reward looking at opponent (small). */
+        float ax=s->b.x-s->a.x, az=s->b.z-s->a.z; float da=sqrtf(ax*ax+az*az);
+        float bx=s->a.x-s->b.x, bz=s->a.z-s->b.z; float db=sqrtf(bx*bx+bz*bz);
+        if(da>1e-5f && db>1e-5f){
+            float afx,afz,bfx,bfz; yaw_to_dir(s->a.yaw_deg,&afx,&afz); yaw_to_dir(s->b.yaw_deg,&bfx,&bfz);
+            float adot = (ax/da)*afx + (az/da)*afz;
+            float bdot = (bx/db)*bfx + (bz/db)*bfz;
+            ra += adot * REW_FACING_SCALE;
+            rb += bdot * REW_FACING_SCALE;
+            /* Penalize spinning in place while far away (turn bin 2 = no turn) */
+            if(da > 4.0f && act_a[ACT_TURN] != 2 && fabsf(adot) < 0.3f) ra -= 0.005f;
+            if(db > 4.0f && act_b[ACT_TURN] != 2 && fabsf(bdot) < 0.3f) rb -= 0.005f;
+        }
     }
 
     s->tick++;
@@ -189,7 +209,7 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
 
 void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
     for(int i=0;i<ACT_HEADS;i++) out[i]=0;
-    out[ACT_MOVE]=1; out[ACT_STRAFE]=1; out[ACT_TURN]=1; /* defaults */
+    out[ACT_MOVE]=1; out[ACT_STRAFE]=1; out[ACT_TURN]=2; /* defaults: no turn */
     const Fighter *self = (who==1)?&s->a:&s->b;
     const Fighter *opp  = (who==1)?&s->b:&s->a;
     float dx = opp->x - self->x;
@@ -198,12 +218,13 @@ void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
     float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
     float rx=fz, rz=-fx;
     float dot = 0.f; if(dist>1e-5f) dot = (dx/dist)*fx + (dz/dist)*fz;
-    float cross = 0.f; if(dist>1e-5f) cross = fx*(dz/dist) - fz*(dx/dist); /* >0 means target is to left in this coord? */
-    /* turn toward target */
+    /* turn toward target with magnitude: 0=hard_left,1=left,2=none,3=right,4=hard_right */
     float right_dot = (dist>1e-5f)? (dx/dist)*rx + (dz/dist)*rz : 0.f;
-    if(right_dot > 0.08f) out[ACT_TURN]=2;
-    else if(right_dot < -0.08f) out[ACT_TURN]=0;
-    else out[ACT_TURN]=1;
+    if(right_dot > 0.35f) out[ACT_TURN]=4;
+    else if(right_dot > 0.08f) out[ACT_TURN]=3;
+    else if(right_dot < -0.35f) out[ACT_TURN]=0;
+    else if(right_dot < -0.08f) out[ACT_TURN]=1;
+    else out[ACT_TURN]=2;
 
     /* move: close distance if far, back up a bit if too close */
     if(dist > 2.8f) { out[ACT_MOVE]=2; out[ACT_SPRINT]=1; }
@@ -219,5 +240,4 @@ void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
     /* attack when facing and in range */
     if(dist <= ATTACK_RANGE && dot > 0.7f && self->attack_cd == 0) out[ACT_ATTACK]=1;
     else out[ACT_ATTACK]=0;
-    (void)cross;
 }

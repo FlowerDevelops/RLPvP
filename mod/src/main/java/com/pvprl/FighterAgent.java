@@ -1,12 +1,12 @@
 package com.pvprl;
 
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 
 public final class FighterAgent {
     private final String name;
-    private Mob mob;
+    private LivingEntity mob;
     private int attackCooldown = 0;
     private int lastHurtTimeSeen = 0;
     private float lastHealth = Spec.MAX_HEALTH;
@@ -19,8 +19,8 @@ public final class FighterAgent {
     }
 
     public String name() { return name; }
-    public Mob mob() { return mob; }
-    public void setMob(Mob mob) {
+    public LivingEntity mob() { return mob; }
+    public void setMob(LivingEntity mob) {
         this.mob = mob;
         this.attackCooldown = 0;
         this.lastHurtTimeSeen = 0;
@@ -55,12 +55,12 @@ public final class FighterAgent {
     public void applyAction(Action action, ServerLevel level, FighterAgent opponent, ArenaManager.ArenaBounds arena) {
         this.lastAction = action;
         if (!isAlive()) return;
-        Mob self = this.mob;
+        LivingEntity self = this.mob;
 
-        // Turn (limit turn speed to human-like 18 deg/tick)
+        // Turn (quantized mouse/aim yaw deltas)
         float yaw = self.getYRot();
-        if (action.turn() == 0) yaw -= Spec.TURN_DEG_PER_TICK;
-        else if (action.turn() == 2) yaw += Spec.TURN_DEG_PER_TICK;
+        int t = Math.max(0, Math.min(4, action.turn()));
+        yaw += Spec.TURN_BINS_DEG[t];
         self.setYRot(yaw);
         self.setYHeadRot(yaw);
         self.setYBodyRot(yaw);
@@ -128,8 +128,8 @@ public final class FighterAgent {
 
     private void tryAttack(FighterAgent opponent) {
         if (opponent == null || !opponent.isAlive()) return;
-        Mob self = this.mob;
-        Mob opp = opponent.mob;
+        LivingEntity self = this.mob;
+        LivingEntity opp = opponent.mob;
         double dx = opp.getX() - self.getX();
         double dz = opp.getZ() - self.getZ();
         double dist = Math.sqrt(dx * dx + dz * dz);

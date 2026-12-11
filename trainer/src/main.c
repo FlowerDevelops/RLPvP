@@ -28,6 +28,7 @@ typedef struct {
     int rollout_steps;
     int num_envs;
     float latest_prob;
+    float scripted_prob; /* probability of scripted opponent for bootstrapping */
     const char *out_dir;
     const char *resume;
 } TrainConfig;
@@ -99,18 +100,16 @@ static void eval_actor(const Actor *actor, const SnapshotPool *pool, const char 
 /* Collect rollout_steps transitions total by running episodes. Actor is side A; opponent is sampled per episode. */
 static void collect_rollout(const Actor *actor, const Critic *critic, const SnapshotPool *pool,
                             Rollout *roll, int rollout_steps, float latest_prob, float aim_scale,
-                            unsigned int *seed, Metrics *train_metrics){
+                            float scripted_prob, unsigned int *seed, Metrics *train_metrics){
     rollout_clear(roll);
     metrics_reset(train_metrics);
     int steps_collected = 0;
     while(steps_collected < rollout_steps){
-        /* pick opponent for this episode */
         unsigned int ep_seed = rand_r(seed);
-        const Actor *opp = pool_pick(pool, &ep_seed, latest_prob);
-        int scripted = 0;
-        if(!opp){ opp = actor; } /* self-play if pool empty */
-        /* occasionally also self-play directly */
-        (void)scripted;
+        int use_scripted = (randf01(seed) < scripted_prob);
+        const Actor *opp = NULL;
+        if(!use_scripted) opp = pool_pick(pool, &ep_seed, latest_prob);
+        if(!opp){ /* scripted or empty pool */ use_scripted = 1; }
         Sim sim; sim_reset(&sim, &ep_seed, aim_scale);
         float dmg_dealt=0.f, dmg_taken=0.f;
         while(!sim.done && steps_collected < rollout_steps){
@@ -119,7 +118,11 @@ static void collect_rollout(const Actor *actor, const Critic *critic, const Snap
             ForwardCache ca; actor_forward(actor, obs_a, &ca); actor_sample(&ca, seed);
             float val=0.f,h1[H1],z1[H1],h2[H2],z2[H2]; critic_forward(critic, obs_a, &val, h1,z1,h2,z2);
             int act_b[ACT_HEADS];
-            ForwardCache cb; actor_forward(opp, obs_b, &cb); actor_greedy(&cb); memcpy(act_b, cb.action, sizeof(act_b));
+            if(use_scripted){
+                scripted_action(&sim, 2, act_b);
+            } else {
+                ForwardCache cb; actor_forward(opp, obs_b, &cb); actor_greedy(&cb); memcpy(act_b, cb.action, sizeof(act_b));
+            }
             float hp_a_before=sim.a.health, hp_b_before=sim.b.health;
             float ra,rb; sim_step(&sim, ca.action, act_b, &ra, &rb);
             dmg_dealt += fmaxf(0.f, hp_b_before - sim.b.health);
@@ -137,11 +140,12 @@ static void collect_rollout(const Actor *actor, const Critic *critic, const Snap
 static void usage(const char *prog){
     fprintf(stderr,
         "Usage:\n"
-        "  %s train [--steps N] [--rollout N] [--eval-every N] [--save-every N] [--snapshot-every N] [--out DIR] [--resume PATH] [--latest-prob F]\n"
+        "  %s train [--steps N] [--rollout N] [--eval-every N] [--save-every N] [--snapshot-every N] [--out DIR] [--resume PATH] [--latest-prob F] [--scripted-prob F]\n"
         "  %s eval  --actor PATH [--episodes N] [--scripted]\n"
         "  %s bridge --checkpoint PATH [--save PATH] [--online-train]\n"
+        "  %s serve  --checkpoint PATH [--save PATH] [--port 17777]  (TCP bridge for multiple players + self-play training)\n"
         "  %s selftest\n",
-        prog,prog,prog,prog);
+        prog,prog,prog,prog,prog);
 }
 
 static int cmd_selftest(void){
@@ -232,6 +236,7 @@ static int cmd_train(int argc, char **argv){
     TrainConfig cfg;
     cfg.episodes=0; cfg.max_steps=200000; cfg.eval_every=20000; cfg.save_every=10000;
     cfg.snapshot_every=20000; cfg.rollout_steps=2048; cfg.num_envs=1; cfg.latest_prob=0.8f;
+    cfg.scripted_prob=0.25f;
     cfg.out_dir="checkpoints"; cfg.resume=NULL;
 
     for(int i=2;i<argc;i++){
@@ -243,6 +248,7 @@ static int cmd_train(int argc, char **argv){
         else if(strcmp(argv[i],"--out")==0 && i+1<argc) cfg.out_dir=argv[++i];
         else if(strcmp(argv[i],"--resume")==0 && i+1<argc) cfg.resume=argv[++i];
         else if(strcmp(argv[i],"--latest-prob")==0 && i+1<argc) cfg.latest_prob=(float)atof(argv[++i]);
+        else if(strcmp(argv[i],"--scripted-prob")==0 && i+1<argc) cfg.scripted_prob=(float)atof(argv[++i]);
         else { fprintf(stderr,"unknown arg: %s\n", argv[i]); usage(argv[0]); return 2; }
     }
 
@@ -280,7 +286,7 @@ static int cmd_train(int argc, char **argv){
         float aim_scale = REW_AIM_DIST_SCALE_INITIAL * (1.0f - (float)total_steps / (float)REW_AIM_DIST_FADE_STEPS);
         if(aim_scale < 0.f) aim_scale = 0.f;
 
-        Metrics tm; collect_rollout(&actor, &critic, &pool, &roll, cfg.rollout_steps, cfg.latest_prob, aim_scale, &seed, &tm);
+        Metrics tm; collect_rollout(&actor, &critic, &pool, &roll, cfg.rollout_steps, cfg.latest_prob, aim_scale, cfg.scripted_prob, &seed, &tm);
         /* bootstrap value */
         float last_v=0.f; /* episodes ended; use 0 for simplicity */
         rollout_compute_gae(&roll, last_v, ppo.gamma, ppo.lambda);
@@ -339,11 +345,23 @@ static int cmd_bridge(int argc, char **argv){
     return run_bridge(ckpt?ckpt:save, save, online);
 }
 
+static int cmd_serve(int argc, char **argv){
+    const char *ckpt="./run1/actor_latest.bin"; const char *save=NULL; int port=17777;
+    for(int i=2;i<argc;i++){
+        if(strcmp(argv[i],"--checkpoint")==0 && i+1<argc) ckpt=argv[++i];
+        else if(strcmp(argv[i],"--save")==0 && i+1<argc) save=argv[++i];
+        else if(strcmp(argv[i],"--port")==0 && i+1<argc) port=atoi(argv[++i]);
+        else { fprintf(stderr,"unknown arg: %s\n", argv[i]); return 2; }
+    }
+    return run_serve(ckpt, save?save:ckpt, port);
+}
+
 int main(int argc, char **argv){
     if(argc < 2){ usage(argv[0]); return 2; }
     if(strcmp(argv[1],"train")==0) return cmd_train(argc,argv);
     if(strcmp(argv[1],"eval")==0) return cmd_eval(argc,argv);
     if(strcmp(argv[1],"bridge")==0) return cmd_bridge(argc,argv);
+    if(strcmp(argv[1],"serve")==0) return cmd_serve(argc,argv);
     if(strcmp(argv[1],"selftest")==0) return cmd_selftest();
     usage(argv[0]); return 2;
 }

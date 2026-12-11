@@ -60,7 +60,7 @@ Looked up from Fabric's official pages:
 ### Actions (6 discrete heads, human-limited)
 - `move`: back / none / forward
 - `strafe`: left / none / right
-- `turn`: left / none / right (limited to **18°/tick**)
+- `turn`: quantized mouse/aim yaw delta (5 bins): hard_left `-18°/tick`, left `-6°/tick`, none `0`, right `+6°/tick`, hard_right `+18°/tick`
 - `jump`: no / yes
 - `sprint`: no / yes
 - `attack`: no / yes (range **3.0**, cooldown **10 ticks**, damage **6.0**, ~60° facing cone)
