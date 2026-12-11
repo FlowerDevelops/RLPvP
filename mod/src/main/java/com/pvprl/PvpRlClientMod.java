@@ -11,7 +11,9 @@ public final class PvpRlClientMod implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        ClientTickEvents.END_CLIENT_TICK.register(client -> CONTROLLER.tick(client));
+        // START of each client tick (20/s at normal game speed): policy inputs are
+        // set on the real key mappings before vanilla reads them this same tick.
+        ClientTickEvents.START_CLIENT_TICK.register(client -> CONTROLLER.tick(client));
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommands.literal("pvprlplay")

@@ -16,7 +16,12 @@ import java.util.Locale;
 
 /**
  * Client-side controller: drives the local player using the trained policy.
- * Intended for use in your own single-player/local world only.
+ * Runs once per client tick (normal 20 ticks/sec game speed) and drives the
+ * real key mappings, so movement uses vanilla physics/speeds. Works on any
+ * server/world; no server restrictions.
+ * NOTE: forgetting to set key mappings (e.g. only setting player.input.keyPresses
+ * at END_CLIENT_TICK) does not move the player, because KeyboardInput.tick()
+ * rebuilds keyPresses from the key mappings every tick.
  */
 public final class PlayerController {
     private boolean enabled = false;
@@ -50,8 +55,23 @@ public final class PlayerController {
     public synchronized void stop() {
         enabled = false;
         lastStatus = "stopped";
-        // release inputs
-        Minecraft mc = Minecraft.getInstance();
+        releaseInputs(Minecraft.getInstance());
+    }
+
+    private void setMovementKeys(Minecraft mc, boolean forward, boolean back, boolean left,
+                                 boolean right, boolean jump, boolean shift, boolean sprint) {
+        mc.options.keyUp.setDown(forward);
+        mc.options.keyDown.setDown(back);
+        mc.options.keyLeft.setDown(left);
+        mc.options.keyRight.setDown(right);
+        mc.options.keyJump.setDown(jump);
+        mc.options.keyShift.setDown(shift);
+        mc.options.keySprint.setDown(sprint);
+    }
+
+    private void releaseInputs(Minecraft mc) {
+        if (mc == null) return;
+        setMovementKeys(mc, false, false, false, false, false, false, false);
         if (mc.player != null) {
             mc.player.input.keyPresses = Input.EMPTY;
             mc.player.setSprinting(false);
@@ -94,7 +114,9 @@ public final class PlayerController {
         // safest: if player input is not being used, just return when there is no active attack/look context.
         // Use reflection-free heuristic: menus set screen; in 26.3 field name differs. We guard by checking current overlay via isPaused() is not right.
         // Fallback: if the window has no mouse grab we should not fight menus.
-        if (!mc.mouseHandler.isMouseGrabbed()) return;
+        if (!mc.mouseHandler.isMouseGrabbed()) { releaseInputs(mc); return; }
+
+        if (attackCooldown > 0) attackCooldown--;
 
         // Ensure model is loaded (works on any server; no server restrictions)
         if (policy == null) {
@@ -107,8 +129,7 @@ public final class PlayerController {
 
         LivingEntity target = findTarget(mc, player);
         if (target == null) {
-            player.input.keyPresses = Input.EMPTY;
-            player.setSprinting(false);
+            releaseInputs(mc);
             lastStatus = "running (no player/mob target in range, model loaded)";
             return;
         }
@@ -212,11 +233,14 @@ public final class PlayerController {
         boolean sprint = action.sprint() == 1 && forward;
         boolean shift = false;
 
-        player.input.keyPresses = new Input(forward, back, left, right, jump, shift, sprint);
+        // Drive real key mappings: KeyboardInput.tick() reads these each tick
+        // (it overwrites player.input.keyPresses, so setting that field alone
+        // would never move the player). Vanilla physics then applies normal
+        // walk/sprint/jump speeds at standard game speed.
+        setMovementKeys(mc, forward, back, left, right, jump, shift, sprint);
         player.setSprinting(sprint);
 
         // Attack (model-controlled; also allow when very close & facing enough)
-        if (attackCooldown > 0) attackCooldown--;
         if (action.attack() == 1 && attackCooldown <= 0) {
             double dx = target.getX() - player.getX();
             double dz = target.getZ() - player.getZ();
