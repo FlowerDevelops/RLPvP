@@ -1,6 +1,8 @@
 package com.pvprl;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -49,6 +51,14 @@ public final class PlayerController {
     private int tickCount = 0;
     private int targetId = -1;
     private String lastStatus = "stopped";
+    // Attack-path diagnostics (see /pvprlplay status): policy attack requests
+    // that passed the internal cooldown vs pulses that passed the crosshair
+    // gate and actually registered a key click. attackReq>0 but pulses=0 means
+    // the aim/hitResult gate is dropping swings; pulses>0 means vanilla got them.
+    private long attackReq = 0;
+    private long attackPulses = 0;
+    private static java.lang.reflect.Field attackKeyField = null;
+    private static boolean attackKeyFieldTried = false;
 
     public synchronized String start() {
         Minecraft mc = Minecraft.getInstance();
@@ -64,6 +74,8 @@ public final class PlayerController {
         }
         enabled = true;
         tickCount = 0;
+        attackReq = 0;
+        attackPulses = 0;
         attackCooldown = 0;
         targetId = -1;
         lastStatus = "running";
@@ -120,8 +132,8 @@ public final class PlayerController {
     }
 
     public synchronized String status() {
-        return String.format(Locale.US, "[pvprl] enabled=%s model=%s targetId=%d cooldown=%d ticks=%d (%s)",
-                enabled, loadedFrom, targetId, attackCooldown, tickCount, lastStatus);
+        return String.format(Locale.US, "[pvprl] enabled=%s model=%s targetId=%d cooldown=%d ticks=%d attackReq=%d pulses=%d (%s)",
+                enabled, loadedFrom, targetId, attackCooldown, tickCount, attackReq, attackPulses, lastStatus);
     }
 
     public void tick(Minecraft mc) {
@@ -322,13 +334,54 @@ public final class PlayerController {
         // No direct gameMode.attack() -- hits happen exactly like a human's:
         // crosshair on target, attack-speed cooldown and miss penalty apply.
         if (action.attack() == 1 && attackCooldown <= 0) {
+            attackReq++;
             if (mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult ehr
                     && ehr.getType() == net.minecraft.world.phys.HitResult.Type.ENTITY
                     && ehr.getEntity() == target) {
                 mc.options.keyAttack.setDown(true);
+                registerAttackClick(mc);
                 attackPulseTicks = 1;
                 attackCooldown = Spec.ATTACK_COOLDOWN_TICKS;
+                attackPulses++;
             }
+        }
+    }
+
+    /**
+     * Register an actual attack-key click with vanilla's input system.
+     * In MC 26.3, KeyMapping.setDown() ONLY sets the held state -- it does
+     * not increment clickCount (verified in the mapped jar bytecode). Held
+     * state is what movement keys need (KeyboardInput reads it every tick,
+     * which is why WASD/sprint/jump always worked), but attacking goes
+     * through Minecraft.handleKeybinds() -> keyAttack.consumeClick() ->
+     * startAttack(). With setDown alone the clickCount stays 0 forever and
+     * the bot can never swing, no matter what the policy outputs. Real key
+     * presses increment clickCount via KeyMapping.click(Key) (the GLFW
+     * handler's entry point); do the same for the attack mapping's currently
+     * bound key. Falls back to the default key if the bound-key field cannot
+     * be read reflectively.
+     */
+    private void registerAttackClick(Minecraft mc) {
+        try {
+            KeyMapping km = mc.options.keyAttack;
+            InputConstants.Key key = null;
+            if (!attackKeyFieldTried) {
+                attackKeyFieldTried = true;
+                try {
+                    attackKeyField = KeyMapping.class.getDeclaredField("key");
+                    attackKeyField.setAccessible(true);
+                } catch (Exception ignored) {
+                    attackKeyField = null;
+                }
+            }
+            if (attackKeyField != null) {
+                Object v = attackKeyField.get(km);
+                if (v instanceof InputConstants.Key k) key = k;
+            }
+            if (key == null) key = km.getDefaultKey();
+            if (key != null) KeyMapping.click(key);
+        } catch (Exception e) {
+            System.out.println("[pvprl] registerAttackClick failed: " + e);
         }
     }
     
