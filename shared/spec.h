@@ -136,7 +136,7 @@
 /* Hit-and-disengage: landed a hit, then moved out of opponent attack range
  * without taking damage within REW_DISENGAGE_WINDOW_TICKS ticks. */
 #define REW_DISENGAGE_BONUS 3.0f
-#define REW_DISENGAGE_WINDOW_TICKS 12
+#define REW_DISENGAGE_WINDOW_TICKS 15
 /* Not getting hit: opponent swung and missed while at near-striking range
  * (<= ATTACK_RANGE + REW_DODGE_RANGE_MARGIN), the defender was not in hurt
  * i-frames, and the defender had landed a hit recently (post-hit window).

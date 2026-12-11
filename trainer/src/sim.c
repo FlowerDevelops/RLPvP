@@ -416,6 +416,11 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
      * far away cannot farm it. */
     if(swung_b && dmg_b<=0.f && a_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN && (s->a.post_hit_ticks>0 || dmg_a>0.f)) ra += REW_DODGE_BONUS;
     if(swung_a && dmg_a<=0.f && b_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN && (s->b.post_hit_ticks>0 || dmg_b>0.f)) rb += REW_DODGE_BONUS;
+    /* S-tap / spacing: after landing a hit, briefly backing off (move back) to
+     * create distance is rewarded -- this teaches spacing/knockback control
+     * instead of face-tanking. Disengage bonus pays when range is actually broken. */
+    if(s->a.post_hit_ticks>0 && act_a[ACT_MOVE]==0 && (dist_now - prev_dist) > 0.005f) ra += 0.06f;
+    if(s->b.post_hit_ticks>0 && act_b[ACT_MOVE]==0 && (dist_now - prev_dist) > 0.005f) rb += 0.06f;
     /* Hit-and-disengage: leave opponent range untouched shortly after a hit. */
     disengage_reward(&s->a, dmg_a, dmg_b, dist_now, &ra);
     disengage_reward(&s->b, dmg_b, dmg_a, dist_now, &rb);

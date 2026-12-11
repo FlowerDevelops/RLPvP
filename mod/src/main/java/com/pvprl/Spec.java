@@ -95,7 +95,7 @@ public final class Spec {
     public static final float REW_APPROACH_SCALE = 0.02f;
     public static final float REW_SAFE_HIT_BONUS = 3.5f;     // hit opponent cannot return that tick (out of reach)
     public static final float REW_DISENGAGE_BONUS = 3.0f;    // hit, then leave opponent range untouched in window
-    public static final int REW_DISENGAGE_WINDOW_TICKS = 12;
+    public static final int REW_DISENGAGE_WINDOW_TICKS = 15;
     public static final float REW_DODGE_BONUS = 2.5f;        // opponent swung and missed at near-striking range after your recent hit
     public static final float REW_PATIENT_HIT_BONUS = 1.0f;  // landed hit with no early presses during preceding cooldown
     public static final float REW_WAIT_READY_BONUS = 0.02f;  // per tick waiting on cooldown in range facing opponent, not pressing

@@ -55,7 +55,7 @@
     "turn_jitter_scale": 0.06,
     "safe_hit_bonus": 3.5,
     "disengage_bonus": 3.0,
-    "disengage_window_ticks": 12,
+    "disengage_window_ticks": 15,
     "dodge_bonus": 2.5,
     "patient_hit_bonus": 1.0,
     "wait_ready_bonus": 0.02,
