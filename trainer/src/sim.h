@@ -15,6 +15,8 @@ typedef struct {
     int on_ground;
     int post_hit_ticks;    /* >0: ticks left to exit opponent range untouched after a landed hit (disengage bonus) */
     float dmg_taken_total; /* cumulative damage taken this episode (flawless-win check) */
+    float last_yaw_step;   /* yaw step applied last tick, deg (aim-jitter penalty) */
+    float prev_yaw_step;   /* yaw step applied the tick before last, deg */
 } Fighter;
 
 typedef struct {

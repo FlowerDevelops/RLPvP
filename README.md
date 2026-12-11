@@ -66,10 +66,13 @@ Looked up from Fabric's official pages:
 - `+1.0 * damage dealt`
 - `-1.0 * damage taken` (getting hit hurts, so not getting hit pays off directly)
 - `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward)
-- `+2.0` per crit (`REW_CRIT_BONUS`): a hit landed while falling (airborne, `vy < 0`) deals `1.5×` damage (9.0), mirroring vanilla crits — jump-attacks pay to time
+- `+3.0` per crit (`REW_CRIT_BONUS`): a hit landed while falling (airborne, `vy < 0`) deals `1.5×` damage (9.0), mirroring vanilla crits — jump-attacks pay to time
+- `+0.5` for a jump-attack setup (`REW_JUMP_ATTACK_BONUS`): jumping off while in striking range facing the opponent (the feedforward obs cannot see `vy`, so the takeoff itself is rewarded — credit lands on the jump action)
 - `+2.0` for hitting while the opponent is out of reach (`REW_SAFE_HIT_BONUS`): the opponent could not hit back that tick because their attack is on cooldown, they are facing away outside the attack cone, or you are in hurt i-frames
 - `+1.0` for hit-and-disengage (`REW_DISENGAGE_BONUS`): land a hit, then leave the opponent's attack range within 12 ticks without taking damage (cancelled if you get hit first)
-- `+1.0` for dodging (`REW_DODGE_BONUS`): the opponent swings and misses at near-striking range (within `attack_range + 1.0`) while you are not in hurt i-frames; the range gate stops farming it from far away
+- `+1.0` for dodging (`REW_DODGE_BONUS`): the opponent swings and misses at near-striking range (within `attack_range + 1.0`) while you are not in hurt i-frames and you had landed a hit recently; the range + recent-hit gates stop pacifist farming it without fighting
+- `-0.25` per whiffed swing (`REW_WHiff_PENALTY`) and `-0.05` per attack pressed during cooldown (`REW_EARLY_PRESS_PENALTY`) — strike only when aligned and ready (hit spacing); the client also spaces pulses to the held weapon's real full-charge delay
+- aim-jitter penalty (up to `-0.06`/tick, scaled by this tick's yaw-step change) so steady tracking beats direction-flipping; precise-aim shaping is cubic in facing dot and paid only in striking range
 - `+5.0` win / `-5.0` loss, plus on a kill win up to `+2.0` scaled by the winner's remaining health and `+3.0` more for a flawless win (no damage taken all episode)
 - small ±1.25 for timeout health advantage (timeout wins get no kill-win bonuses)
 - `-0.001` per tick (anti-stall)

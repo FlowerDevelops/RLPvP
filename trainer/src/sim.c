@@ -65,6 +65,8 @@ static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS
             else step = bin_step;
         }
     }
+    f->prev_yaw_step = f->last_yaw_step;
+    f->last_yaw_step = step;
     f->yaw_deg += step;
     if(f->yaw_deg > 180.f) f->yaw_deg -= 360.f;
     if(f->yaw_deg < -180.f) f->yaw_deg += 360.f;
@@ -233,6 +235,7 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
 void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], float *rew_a, float *rew_b){
     if(s->done){ *rew_a=0; *rew_b=0; return; }
     float prev_dist = dist2d(&s->a, &s->b);
+    int a_gnd_pre = s->a.on_ground, b_gnd_pre = s->b.on_ground;
     fighter_step(&s->a, &s->b, act_a);
     fighter_step(&s->b, &s->a, act_b);
     /* Combat geometry just before attacks resolve (positions do not change
@@ -240,6 +243,7 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
      * both fighters up front so the safe-hit reward is order-independent. */
     float dist_now = dist2d(&s->a, &s->b);
     int a_hurt_pre = s->a.hurt_time, b_hurt_pre = s->b.hurt_time;
+    int a_cd_now = s->a.attack_cd, b_cd_now = s->b.attack_cd;
     int a_can_hit_b = can_hit_now(&s->a, &s->b, dist_now);
     int b_can_hit_a = can_hit_now(&s->b, &s->a, dist_now);
     float dmg_a=0.f, dmg_b=0.f;
@@ -263,6 +267,22 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Crits pay extra on top of their multiplied damage. */
     if(dmg_a>0.f && crit_a) ra += REW_CRIT_BONUS;
     if(dmg_b>0.f && crit_b) rb += REW_CRIT_BONUS;
+    /* Whiffed swings cost the attacker (aim + spacing discipline). */
+    if(swung_a && dmg_a<=0.f) ra -= REW_WHiff_PENALTY;
+    if(swung_b && dmg_b<=0.f) rb -= REW_WHiff_PENALTY;
+    /* Attack pressed while still on cooldown is wasted: penalize per press
+     * so the policy learns to strike only when ready (spacing). */
+    if(act_a[ACT_ATTACK]==1 && a_cd_now>0) ra -= REW_EARLY_PRESS_PENALTY;
+    if(act_b[ACT_ATTACK]==1 && b_cd_now>0) rb -= REW_EARLY_PRESS_PENALTY;
+    /* Crit setup: jumping off in striking range facing the opponent. The
+     * feedforward obs cannot distinguish rising from falling (no vy), so
+     * reward the takeoff itself -- credit lands exactly on the jump action. */
+    if(a_gnd_pre && !s->a.on_ground && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->a,&s->b)>0.5f) ra += REW_JUMP_ATTACK_BONUS;
+    if(b_gnd_pre && !s->b.on_ground && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->b,&s->a)>0.5f) rb += REW_JUMP_ATTACK_BONUS;
+    /* Aim jitter: penalize yaw-step changes. Steady tracking costs ~0 while
+     * rapid direction flips (jittery aim) cost per flip. */
+    ra -= REW_TURN_JITTER_SCALE * clampf(fabsf(s->a.last_yaw_step - s->a.prev_yaw_step)/TURN_DEG_PER_TICK, 0.f, 1.f);
+    rb -= REW_TURN_JITTER_SCALE * clampf(fabsf(s->b.last_yaw_step - s->b.prev_yaw_step)/TURN_DEG_PER_TICK, 0.f, 1.f);
     /* Hitting while the opponent is out of reach: they could not hit back
      * this tick (on cooldown, facing away, or attacker in hurt i-frames). */
     if(dmg_a>0.f && !b_can_hit_a) ra += REW_SAFE_HIT_BONUS;
@@ -270,8 +290,8 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Not getting hit: opponent swung and missed at near-striking range while
      * the defender was vulnerable (not in i-frames). Range-gated so staying
      * far away cannot farm it. */
-    if(swung_b && dmg_b<=0.f && a_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN) ra += REW_DODGE_BONUS;
-    if(swung_a && dmg_a<=0.f && b_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN) rb += REW_DODGE_BONUS;
+    if(swung_b && dmg_b<=0.f && a_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN && (s->a.post_hit_ticks>0 || dmg_a>0.f)) ra += REW_DODGE_BONUS;
+    if(swung_a && dmg_a<=0.f && b_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN && (s->b.post_hit_ticks>0 || dmg_b>0.f)) rb += REW_DODGE_BONUS;
     /* Hit-and-disengage: leave opponent range untouched shortly after a hit. */
     disengage_reward(&s->a, dmg_a, dmg_b, dist_now, &ra);
     disengage_reward(&s->b, dmg_b, dmg_a, dist_now, &rb);
@@ -291,8 +311,10 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
             float afx,afz,bfx,bfz; yaw_to_dir(s->a.yaw_deg,&afx,&afz); yaw_to_dir(s->b.yaw_deg,&bfx,&bfz);
             float adot = (ax/da)*afx + (az/da)*afz;
             float bdot = (bx/db)*bfx + (bz/db)*bfz;
-            ra += adot * REW_FACING_SCALE;
-            rb += bdot * REW_FACING_SCALE;
+            /* Precise aim pays: cubic in facing dot (steady alignment >> swinging
+             * through it), and only in striking range (no far-face farming). */
+            if(da<=ATTACK_RANGE) ra += adot*adot*adot * REW_FACING_SCALE;
+            if(db<=ATTACK_RANGE) rb += bdot*bdot*bdot * REW_FACING_SCALE;
             /* Penalize spinning in place while far away (center turn bin = no turn) */
             if(da > 4.0f && act_a[ACT_TURN] != ACT_TURN_N/2 && fabsf(adot) < 0.3f) ra -= 0.005f;
             if(db > 4.0f && act_b[ACT_TURN] != ACT_TURN_N/2 && fabsf(bdot) < 0.3f) rb -= 0.005f;

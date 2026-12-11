@@ -40,6 +40,7 @@ public final class PlayerController {
     private MlpPolicy policy;
     private String loadedFrom = "(none)";
     private int attackCooldown = 0;
+    private int attackDelay = Spec.ATTACK_COOLDOWN_TICKS; // ticks until next full-charge swing (weapon-dependent)
     private int attackPulseTicks = 0; // attack key currently held down (release next tick)
     // Aim smoothing state (client obs are noisy: remote entity velocities spike
     // on interpolation/knockback, which made the aim floor jitter violently).
@@ -77,6 +78,7 @@ public final class PlayerController {
         attackReq = 0;
         attackPulses = 0;
         attackCooldown = 0;
+        attackDelay = Spec.ATTACK_COOLDOWN_TICKS;
         targetId = -1;
         lastStatus = "running";
         return "[pvprl] Player control started. model=" + loadedFrom + " (use /pvprlplay stop to stop)";
@@ -237,7 +239,7 @@ public final class PlayerController {
         out[Spec.O_DISTANCE] = clamp((float) (dist / 14.0), 0f, 1f);
         out[Spec.O_SELF_HP] = clamp(self.getHealth() / 20.0f, 0f, 1f);
         out[Spec.O_OPP_HP] = clamp(opp.getHealth() / Math.max(1.0f, opp.getMaxHealth()), 0f, 1f);
-        out[Spec.O_SELF_CD] = clamp(attackCooldown / (float) Spec.ATTACK_COOLDOWN_TICKS, 0f, 1f);
+        out[Spec.O_SELF_CD] = clamp(attackCooldown / (float) Math.max(1, attackDelay), 0f, 1f);
         out[Spec.O_OPP_CD] = 0f; // unknown on client for mobs/players reliably
         out[Spec.O_SELF_HURT] = clamp(self.hurtTime / 10.0f, 0f, 1f);
         out[Spec.O_OPP_HURT] = clamp(opp.hurtTime / 10.0f, 0f, 1f);
@@ -343,7 +345,13 @@ public final class PlayerController {
                 mc.options.keyAttack.setDown(true);
                 registerAttackClick(mc);
                 attackPulseTicks = 1;
-                attackCooldown = Spec.ATTACK_COOLDOWN_TICKS;
+                // Space hits to the held weapon's real full-charge delay
+                // (sword ~12.5t, axe ~20t) instead of the sim's flat 10t:
+                // swinging earlier in vanilla deals scaled-down damage, so
+                // waiting for full charge lands full-damage (and full crit) hits.
+                attackDelay = Math.max(Spec.ATTACK_COOLDOWN_TICKS,
+                        Math.round(player.getCurrentItemAttackStrengthDelay()));
+                attackCooldown = attackDelay;
                 attackPulses++;
             }
         }

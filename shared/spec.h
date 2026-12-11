@@ -72,7 +72,21 @@
 #define REW_HIT_BONUS 1.0f
 /* Landing a crit: a hit while falling (airborne, vy < 0), like vanilla crits.
  * On top of the multiplied damage reward, so jump-attacks pay to time. */
-#define REW_CRIT_BONUS 2.0f
+#define REW_CRIT_BONUS 3.0f
+/* Jumping off while in striking range facing the opponent: crit setup. The
+ * policy cannot observe vy (rising vs falling is aliased), so reward the
+ * takeoff itself -- credit lands exactly on the jump action. */
+#define REW_JUMP_ATTACK_BONUS 0.5f
+#define REW_JUMP_RANGE_MARGIN 1.0f
+/* Whiffed swing (cooldown consumed, no damage): aim/spacing discipline. */
+#define REW_WHiff_PENALTY 0.25f
+/* Attack pressed while still on cooldown (wasted press): learn to strike
+ * only when ready instead of spamming attacks. */
+#define REW_EARLY_PRESS_PENALTY 0.05f
+/* Aim jitter: penalize yaw-step changes scaled by REW_TURN_JITTER_SCALE
+ * (step change / max bin, clamped 0..1). Steady tracking costs ~0; rapid
+ * direction flips (the jittery aim) cost per flip. */
+#define REW_TURN_JITTER_SCALE 0.06f
 /* Hitting while out of the opponent's reach: bonus when a landed hit cannot
  * be returned that same tick (opponent attack on cooldown, opponent facing
  * away outside the attack cone, or attacker in hurt i-frames). */
@@ -82,8 +96,9 @@
 #define REW_DISENGAGE_BONUS 1.0f
 #define REW_DISENGAGE_WINDOW_TICKS 12
 /* Not getting hit: opponent swung and missed while at near-striking range
- * (<= ATTACK_RANGE + REW_DODGE_RANGE_MARGIN) and the defender was not in hurt
- * i-frames. The range gate stops farming it by staying far away. */
+ * (<= ATTACK_RANGE + REW_DODGE_RANGE_MARGIN), the defender was not in hurt
+ * i-frames, and the defender had landed a hit recently (post-hit window).
+ * The range + recent-hit gates stop pacifist farming it without fighting. */
 #define REW_DODGE_BONUS 1.0f
 #define REW_DODGE_RANGE_MARGIN 1.0f
 /* Winning: on a kill win, up to this much extra scaled by the winner's
@@ -93,8 +108,10 @@
 #define REW_FLAWLESS_WIN_BONUS 3.0f
 #define REW_AIM_DIST_SCALE_INITIAL 0.01f
 #define REW_AIM_DIST_FADE_STEPS 2000000
-/* Shaping (small, to reduce spinning / encourage engagement) */
-#define REW_FACING_SCALE 0.01f
+/* Shaping (small, to reduce spinning / encourage engagement). Facing shaping
+ * is cubic in the facing dot (precise steady aim pays much more than swinging
+ * through alignment) and only paid in striking range. */
+#define REW_FACING_SCALE 0.02f
 #define REW_APPROACH_SCALE 0.02f
 
 #endif
