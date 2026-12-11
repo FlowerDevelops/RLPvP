@@ -33,13 +33,34 @@ void sim_reset(Sim *s, unsigned int *seed, float aim_dist_scale){
     if(seed) *seed = s->seed;
 }
 
-static void fighter_step(Fighter *f, const int act[ACT_HEADS]){
-    /* Quantized mouse/aim yaw deltas: 0=hard_left,1=left,2=none,3=right,4=hard_right */
+static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS]){
+    /* Quantized mouse/aim yaw bins: 0=hard_left,1=left,2=none,3=right,4=hard_right.
+     * Execution matches the client: the applied step is proportional to the
+     * actual angle to the opponent, capped by the bin magnitude (deadzone
+     * 1.5 deg), so nearly-aligned turns don't overshoot and oscillate. */
     static const float k_turn_deg[ACT_TURN_N] = {-18.0f, -6.0f, 0.0f, 6.0f, 18.0f};
     int t = act[ACT_TURN];
     if(t < 0) t = 2;
     if(t >= ACT_TURN_N) t = 2;
-    f->yaw_deg += k_turn_deg[t];
+    float bin_step = k_turn_deg[t];
+    float cap = fabsf(bin_step);
+    float step = bin_step;
+    if(cap > 0.f && opp){
+        float fx0,fz0; yaw_to_dir(f->yaw_deg,&fx0,&fz0);
+        float rx0 = fz0, rz0 = -fx0;
+        float dx = opp->x - f->x, dz = opp->z - f->z;
+        float dist = sqrtf(dx*dx + dz*dz);
+        if(dist > 1e-4f){
+            float rel_fwd = dx*fx0 + dz*fz0;
+            float rel_right = dx*rx0 + dz*rz0;
+            float angle_deg = atan2f(rel_right, rel_fwd) * (180.0f/3.14159265f);
+            if(fabsf(angle_deg) < 1.5f) step = 0.f;
+            else if((angle_deg > 0.f) == (bin_step > 0.f))
+                step = clampf(angle_deg, -cap, cap);
+            else step = bin_step;
+        }
+    }
+    f->yaw_deg += step;
     if(f->yaw_deg > 180.f) f->yaw_deg -= 360.f;
     if(f->yaw_deg < -180.f) f->yaw_deg += 360.f;
 
@@ -117,15 +138,17 @@ void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     out[O_SELF_HP] = self->health / MAX_HEALTH;
     out[O_OPP_HP] = opp->health / MAX_HEALTH;
     out[O_SELF_CD] = (float)self->attack_cd / (float)ATTACK_COOLDOWN_TICKS;
-    out[O_OPP_CD] = (float)opp->attack_cd / (float)ATTACK_COOLDOWN_TICKS;
+    out[O_OPP_CD] = 0.0f; /* client cannot observe opponent cooldown; report 0 for parity */
     out[O_SELF_HURT] = (float)self->hurt_time / (float)HURT_TICKS;
     out[O_OPP_HURT] = (float)opp->hurt_time / (float)HURT_TICKS;
     out[O_SELF_GROUND] = self->on_ground ? 1.f : 0.f;
     out[O_OPP_GROUND] = opp->on_ground ? 1.f : 0.f;
-    out[O_WALL_FWD] = clampf(wall_fwd / 14.0f, 0.f, 1.f);
-    out[O_WALL_BACK] = clampf(wall_back / 14.0f, 0.f, 1.f);
-    out[O_WALL_LEFT] = clampf(wall_left / 14.0f, 0.f, 1.f);
-    out[O_WALL_RIGHT] = clampf(wall_right / 14.0f, 0.f, 1.f);
+    (void)wall_fwd; (void)wall_back; (void)wall_left; (void)wall_right;
+    /* Client has no arena walls (open world): report "far" (1.0), matching deployment. */
+    out[O_WALL_FWD] = 1.0f;
+    out[O_WALL_BACK] = 1.0f;
+    out[O_WALL_LEFT] = 1.0f;
+    out[O_WALL_RIGHT] = 1.0f;
     out[O_FACING_DOT] = clampf(facing_dot, -1.f, 1.f);
 }
 
@@ -142,7 +165,7 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
     if(dist > ATTACK_RANGE || dist < 1e-5f) return;
     float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
     float dot = (dx/dist)*fx + (dz/dist)*fz;
-    if(dot < 0.5f) return; /* ~60 deg cone */
+    if(dot < 0.85f) return; /* ~32 deg cone: legit crosshair hits need precise aim (was 0.5/~60 deg) */
     if(opp->hurt_time > 0) return;
     float dmg = ATTACK_DAMAGE;
     opp->health -= dmg;
@@ -156,8 +179,8 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
 void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], float *rew_a, float *rew_b){
     if(s->done){ *rew_a=0; *rew_b=0; return; }
     float prev_dist = dist2d(&s->a, &s->b);
-    fighter_step(&s->a, act_a);
-    fighter_step(&s->b, act_b);
+    fighter_step(&s->a, &s->b, act_a);
+    fighter_step(&s->b, &s->a, act_b);
     float dmg_a=0.f, dmg_b=0.f;
     try_attack(s, 1, act_a, &dmg_a);
     try_attack(s, 2, act_b, &dmg_b);
