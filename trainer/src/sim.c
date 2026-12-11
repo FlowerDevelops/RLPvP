@@ -197,11 +197,12 @@ void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     out[O_FACING_DOT] = clampf(facing_dot, -1.f, 1.f);
 }
 
-static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dealt, int *swung){
+static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dealt, int *swung, int *crit){
     Fighter *self = (who==1)?&s->a:&s->b;
     Fighter *opp  = (who==1)?&s->b:&s->a;
     *dmg_dealt = 0.f;
     if(swung) *swung = 0;
+    if(crit) *crit = 0;
     if(act[ACT_ATTACK] != 1) return;
     if(self->attack_cd > 0) return;
     if(swung) *swung = 1; /* swing consumed the cooldown, hit or miss */
@@ -214,13 +215,18 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
     float dot = (dx/dist)*fx + (dz/dist)*fz;
     if(dot < ATTACK_MIN_FACING_DOT) return; /* ~45 deg cone (curriculum): legit crosshair hits need precise aim; 0.85 was too strict to learn, 0.5/~60 deg was the old unrealistic cone */
     if(opp->hurt_time > 0) return;
-    float dmg = ATTACK_DAMAGE;
+    /* Crit: hit while falling (airborne, vy < 0), mirroring vanilla crits --
+     * the client gets these for free from real jump physics and crosshair
+     * attacks, so the sim pays the same way to keep the policy honest. */
+    int is_crit = (!self->on_ground && self->vy < 0.f) ? 1 : 0;
+    float dmg = ATTACK_DAMAGE * (is_crit ? ATTACK_CRIT_MULT : 1.0f);
     opp->health -= dmg;
     if(opp->health < 0.f) opp->health = 0.f;
     opp->hurt_time = HURT_TICKS;
     opp->vx += (dx/dist) * KNOCKBACK * 10.0f;
     opp->vz += (dz/dist) * KNOCKBACK * 10.0f;
     *dmg_dealt = dmg;
+    if(crit) *crit = is_crit;
 }
 
 void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], float *rew_a, float *rew_b){
@@ -236,9 +242,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     int a_can_hit_b = can_hit_now(&s->a, &s->b, dist_now);
     int b_can_hit_a = can_hit_now(&s->b, &s->a, dist_now);
     float dmg_a=0.f, dmg_b=0.f;
-    int swung_a=0, swung_b=0;
-    try_attack(s, 1, act_a, &dmg_a, &swung_a);
-    try_attack(s, 2, act_b, &dmg_b, &swung_b);
+    int swung_a=0, swung_b=0, crit_a=0, crit_b=0;
+    try_attack(s, 1, act_a, &dmg_a, &swung_a, &crit_a);
+    try_attack(s, 2, act_b, &dmg_b, &swung_b, &crit_b);
     s->a.dmg_taken_total += dmg_b;
     s->b.dmg_taken_total += dmg_a;
 
@@ -253,6 +259,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Landing a hit: flat bonus per hit, on top of the per-damage reward. */
     if(dmg_a>0.f) ra += REW_HIT_BONUS;
     if(dmg_b>0.f) rb += REW_HIT_BONUS;
+    /* Crits pay extra on top of their multiplied damage. */
+    if(dmg_a>0.f && crit_a) ra += REW_CRIT_BONUS;
+    if(dmg_b>0.f && crit_b) rb += REW_CRIT_BONUS;
     /* Hitting while the opponent is out of reach: they could not hit back
      * this tick (on cooldown, facing away, or attacker in hurt i-frames). */
     if(dmg_a>0.f && !b_can_hit_a) ra += REW_SAFE_HIT_BONUS;

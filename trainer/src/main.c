@@ -326,6 +326,28 @@ static int cmd_selftest(void){
         printf("rewards timeout: ra=%.3f rb=%.3f done=%d winner=%d\n", ra,rb,sim.done,sim.winner);
         REW_CHECK(sim.done && sim.winner==1, "timeout goes to higher-health fighter");
         REW_CHECK(ra>1.1f && ra<1.4f, "timeout win pays only the quarter win reward");
+
+        /* 6j. crit: A hits B while falling (airborne, vy<0) -> 9 dmg, crit bonus.
+         * B faces away, so safe-hit applies too. Expect 9+1+2+2 ~= 14.01, B hp 11 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        sim.a.on_ground=0; sim.a.y=1.5f; sim.a.vy=-3.f;
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards crit_fall: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
+        REW_CHECK(ra>13.9f && ra<14.1f, "falling hit pays crit damage + crit bonus");
+        REW_CHECK(sim.b.health==11.0f, "crit deals 1.5x damage (9)");
+
+        /* 6k. rising control: A hits B while airborne but rising (vy>0) -> no crit.
+         * Expect plain safe hit ~= 9.01, B hp 14 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        sim.a.on_ground=0; sim.a.y=1.5f; sim.a.vy=5.f;
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards rising_no_crit: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
+        REW_CHECK(ra>8.9f && ra<9.1f, "rising hit gets no crit bonus");
+        REW_CHECK(sim.b.health==14.0f, "rising hit deals base damage (6)");
     }
 #undef REW_CHECK
 

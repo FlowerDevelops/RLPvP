@@ -56,6 +56,7 @@
 #define ATTACK_COOLDOWN_TICKS 10
 #define ATTACK_DAMAGE 6.0f
 #define ATTACK_MIN_FACING_DOT 0.70f /* attacker must face defender at least this much to hit (~45 deg cone) */
+#define ATTACK_CRIT_MULT 1.5f /* damage multiplier for a falling (crit) hit, mirrors vanilla crits */
 #define MAX_HEALTH 20.0f
 #define KNOCKBACK 0.4f
 #define HURT_TICKS 10
@@ -68,6 +69,9 @@
 #define REW_TIME_PENALTY (-0.001f)
 /* Landing a hit (per landed hit, on top of REW_DAMAGE_DEALT * damage). */
 #define REW_HIT_BONUS 1.0f
+/* Landing a crit: a hit while falling (airborne, vy < 0), like vanilla crits.
+ * On top of the multiplied damage reward, so jump-attacks pay to time. */
+#define REW_CRIT_BONUS 2.0f
 /* Hitting while out of the opponent's reach: bonus when a landed hit cannot
  * be returned that same tick (opponent attack on cooldown, opponent facing
  * away outside the attack cone, or attacker in hurt i-frames). */

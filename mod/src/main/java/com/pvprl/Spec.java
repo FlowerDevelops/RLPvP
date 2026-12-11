@@ -61,6 +61,7 @@ public final class Spec {
 
     // Attack cone (must match trainer): attacker facing dot needed to hit
     public static final float ATTACK_MIN_FACING_DOT = 0.70f;
+    public static final float ATTACK_CRIT_MULT = 1.5f; // falling-hit (vanilla crit) damage multiplier
 
     // Rewards (must match trainer)
     public static final float REW_DAMAGE_DEALT = 1.0f;
@@ -69,6 +70,7 @@ public final class Spec {
     public static final float REW_LOSE = -5.0f;
     public static final float REW_TIME_PENALTY = -0.001f;
     public static final float REW_HIT_BONUS = 1.0f;          // per landed hit, on top of per-damage
+    public static final float REW_CRIT_BONUS = 2.0f;         // per crit landed (falling hit), on top of scaled damage
     public static final float REW_SAFE_HIT_BONUS = 2.0f;     // hit opponent cannot return that tick (out of reach)
     public static final float REW_DISENGAGE_BONUS = 1.0f;    // hit, then leave opponent range untouched in window
     public static final int REW_DISENGAGE_WINDOW_TICKS = 12;
