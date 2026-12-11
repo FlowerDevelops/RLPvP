@@ -418,7 +418,7 @@ static int cmd_selftest(void){
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_far: ra=%.3f\n", ra);
-        REW_CHECK(ra>-0.09f && ra<-0.03f, "far jump takeoff charged as wasted");
+        REW_CHECK(ra>-0.26f && ra<-0.16f, "far jump takeoff charged as wasted");
 
         /* 6p. jitter: steady -9deg turn vs flip to +9deg (prev step -9).
          * Flip must pay the yaw-change penalty (~0.03) over the steady tick. */
@@ -457,7 +457,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards sprint_jump_setup: ra=%.3f a_on_ground=%d sprint=%d\n", ra, sim.a.on_ground, sim.a.sprint_active);
         REW_CHECK(sim.a.on_ground==0 && sim.a.sprint_active==1, "sprinting takeoff airborne (control)");
-        REW_CHECK(ra>-0.05f && ra<0.1f, "no jump-setup bonus while sprinting");
+        REW_CHECK(ra>-0.22f && ra<-0.12f, "no jump-setup bonus while sprinting (takeoff charged as wasted)");
 
         /* 6s. waiting ready: on cooldown in striking range facing B, not pressing.
          * ra = +0.02 wait + 0.02 facing - 0.001 ~= 0.039 */

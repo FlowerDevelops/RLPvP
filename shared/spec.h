@@ -82,13 +82,13 @@
 #define REW_JUMP_SETUP_WINDOW_TICKS 15
 #define REW_JUMP_RANGE_MARGIN 1.0f
 /* Jumping without the setup conditions (out of range / not facing / sprinting) */
-#define REW_JUMP_WASTE_PENALTY 0.05f
+#define REW_JUMP_WASTE_PENALTY 0.2f
 /* Per-tick penalty while the opponent is out of striking range: closing
  * distance is always worth something (never fades), so a passive policy
  * cannot idle at range for free. */
 #define REW_RANGE_PENALTY 0.01f
 /* Whiffed swing (cooldown consumed, no damage): aim/spacing discipline. */
-#define REW_WHiff_PENALTY 0.25f
+#define REW_WHiff_PENALTY 0.5f
 /* Attack pressed while still on cooldown (wasted press): learn to strike
  * only when ready instead of spamming attacks. */
 #define REW_EARLY_PRESS_PENALTY 0.05f
