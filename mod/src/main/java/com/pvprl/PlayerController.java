@@ -97,14 +97,6 @@ public final class PlayerController {
         if (!mc.mouseHandler.isMouseGrabbed()) return;
         if (policy == null) { stop(); return; }
 
-        // Safety: allow only own single-player/integrated server or localhost local server.
-        if (!isAllowedServer(mc)) {
-            lastStatus = "blocked (only single-player or localhost/local server allowed)";
-            player.input.keyPresses = Input.EMPTY;
-            player.setSprinting(false);
-            return;
-        }
-
         // Ensure model is loaded
         if (policy == null) {
             String r = load(defaultCheckpoint().toString());
@@ -239,23 +231,6 @@ public final class PlayerController {
                 player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
                 attackCooldown = Spec.ATTACK_COOLDOWN_TICKS;
             }
-        }
-    }
-
-    private static boolean isAllowedServer(Minecraft mc) {
-        if (mc.getSingleplayerServer() != null) return true; // own integrated/single-player (including opened to LAN)
-        if (mc.getConnection() == null) return false;
-        try {
-            net.minecraft.client.multiplayer.ServerData sd = mc.getCurrentServer();
-            if (sd == null) {
-                // Connected but no ServerData entry (e.g. direct connect). Check connection address.
-                String addr = String.valueOf(mc.getConnection().getConnection().getRemoteAddress());
-                return isLocalAddress(addr);
-            }
-            String ip = sd.ip == null ? "" : sd.ip.toLowerCase(Locale.ROOT).trim();
-            return isLocalAddress(ip);
-        } catch (Throwable t) {
-            return false;
         }
     }
 
