@@ -84,16 +84,16 @@
  * takeoff arms a short window -- but the bonus is only PAID if a CRIT lands
  * within the window (a non-crit or expired window is penalized). This makes
  * blind jump-spam unprofitable while still allowing a deliberate timed crit. */
-#define REW_JUMP_ATTACK_BONUS 0.0f
+#define REW_JUMP_ATTACK_BONUS 0.5f
 #define REW_JUMP_SETUP_WINDOW_TICKS 15
 #define REW_JUMP_RANGE_MARGIN 1.0f
 /* Jumping without the setup conditions (out of range / not facing / sprinting) */
-#define REW_JUMP_WASTE_PENALTY 0.5f
+#define REW_JUMP_WASTE_PENALTY 0.4f
 /* Every takeoff is charged: jumping must earn its keep. Grounded combos are
  * the default payoff path; a crit's +3 damage must outweigh this cost. */
-#define REW_TAKEOFF_COST 2.0f
+#define REW_TAKEOFF_COST 1.0f
 /* A setup that connects non-crit, or expires without connecting, is charged. */
-#define REW_JUMP_FAIL_PENALTY 1.0f
+#define REW_JUMP_FAIL_PENALTY 0.75f
 /* Per-tick penalty while the opponent is out of striking range: closing
  * distance is always worth something (never fades), so a passive policy
  * cannot idle at range for free. */
@@ -123,7 +123,7 @@
  * pays per-level (capped). Crits break the combo -- sustained grounded
  * pressure is its own payoff path, and it pays more than blind crit spam. */
 #define REW_COMBO_BONUS_PER_LEVEL 3.0f
-#define REW_COMBO_WINDOW_TICKS 50
+#define REW_COMBO_WINDOW_TICKS 60
 #define REW_COMBO_MAX_LEVEL 6
 /* Aim jitter: penalize yaw-step changes scaled by REW_TURN_JITTER_SCALE
  * (step change / max bin, clamped 0..1). Steady tracking costs ~0; rapid
@@ -132,16 +132,16 @@
 /* Hitting while out of the opponent's reach: bonus when a landed hit cannot
  * be returned that same tick (opponent attack on cooldown, opponent facing
  * away outside the attack cone, or attacker in hurt i-frames). */
-#define REW_SAFE_HIT_BONUS 3.0f
+#define REW_SAFE_HIT_BONUS 3.5f
 /* Hit-and-disengage: landed a hit, then moved out of opponent attack range
  * without taking damage within REW_DISENGAGE_WINDOW_TICKS ticks. */
-#define REW_DISENGAGE_BONUS 2.0f
+#define REW_DISENGAGE_BONUS 3.0f
 #define REW_DISENGAGE_WINDOW_TICKS 12
 /* Not getting hit: opponent swung and missed while at near-striking range
  * (<= ATTACK_RANGE + REW_DODGE_RANGE_MARGIN), the defender was not in hurt
  * i-frames, and the defender had landed a hit recently (post-hit window).
  * The range + recent-hit gates stop pacifist farming it without fighting. */
-#define REW_DODGE_BONUS 2.0f
+#define REW_DODGE_BONUS 2.5f
 #define REW_DODGE_RANGE_MARGIN 1.0f
 /* Winning: on a kill win, up to this much extra scaled by the winner's
  * remaining health fraction, plus a flat bonus for a flawless win (no damage
