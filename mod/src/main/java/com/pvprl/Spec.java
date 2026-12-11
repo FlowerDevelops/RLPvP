@@ -51,6 +51,13 @@ public final class Spec {
     public static final int ATTACK_COOLDOWN_TICKS = 10;
     public static final float ATTACK_DAMAGE = 6.0f;
     public static final float MAX_HEALTH = 20.0f;
+    // Movement (must match trainer sim: velocity in blocks/sec, DT=1/20)
+    public static final float SIM_DT = 0.05f;
+    public static final float MAX_SPEED = 4.3f;
+    public static final float SPRINT_MULT = 1.3f;
+    public static final float ACCEL = 40.0f;
+    public static final float FRICTION_GROUND = 0.8f;
+    public static final float KNOCKBACK_BPS = 4.0f; // sim: KNOCKBACK(0.4) * 10
 
     // Rewards (must match trainer)
     public static final float REW_DAMAGE_DEALT = 1.0f;

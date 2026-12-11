@@ -61,13 +61,16 @@ public final class ArenaManager {
         return new ArenaBounds(cx, y, cz, half);
     }
 
+    /** @param yaw internal sim yaw (fx=sin(yaw), fz=cos(yaw)); converted to MC yaw (-yaw) here. */
     public static Zombie spawnFighter(ServerLevel level, ArenaBounds arena, double xOff, double zOff, float yaw, String name) {
-        Zombie z = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.COMMAND);
+        // Husk: Zombie subclass that does NOT burn in daylight (not in BURN_IN_DAYLIGHT tag).
+        Zombie z = EntityTypes.HUSK.create(level, EntitySpawnReason.COMMAND);
         if (z == null) return null;
+        float mcYaw = -yaw; // MC facing dir is (-sin(mcYaw), cos(mcYaw)); negate to match internal (sin,cos)
         z.setPos(arena.centerX() + xOff, arena.centerY(), arena.centerZ() + zOff);
-        z.setYRot(yaw);
-        z.setYHeadRot(yaw);
-        z.setYBodyRot(yaw);
+        z.setYRot(mcYaw);
+        z.setYHeadRot(mcYaw);
+        z.setYBodyRot(mcYaw);
         z.setNoAi(true);
         z.setPersistenceRequired();
         z.setCustomName(Component.literal(name));

@@ -197,7 +197,7 @@ This allows the same C PPO code to continue training while the mod runs.
 ## Safety / scope
 
 - Designed for **your own single-player world or local server only**.
-- The mod controls only its own spawned server-side fighter entities (Zombies with AI disabled). **It does not control player input and does not automate play on other servers.**
+- The mod controls only its own spawned server-side fighter entities (Husks with AI disabled; Husks do not burn in daylight). **It does not control player input and does not automate play on other servers.**
 - No network clients, no packet spoofing, no remote control.
 
 ## What I verified (real runs)

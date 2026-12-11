@@ -11,12 +11,13 @@ public final class ObservationBuilder {
      * Build the canonical 18-dim observation for {@code self} looking at {@code opp}.
      * All values are normalized and relative to self's facing, matching the C simulator.
      */
-    public static float[] build(LivingEntity self, LivingEntity opp, ServerLevel level, ArenaManager.ArenaBounds arena) {
+    public static float[] build(LivingEntity self, LivingEntity opp, ServerLevel level, ArenaManager.ArenaBounds arena,
+                                  double selfYawDeg, double selfVxBps, double selfVzBps,
+                                  double oppVxBps, double oppVzBps) {
         float[] out = new float[Spec.OBS_DIM];
 
-        float yawDeg = self.getYRot();
-        double yawRad = Math.toRadians(yawDeg);
-        // Match sim: fx=sin(yaw), fz=cos(yaw) where yaw 0 faces +Z, 90 faces +X
+        double yawRad = Math.toRadians(selfYawDeg);
+        // Match sim: fx=sin(yaw), fz=cos(yaw) where yaw 0 faces +Z, 90 faces +X (internal convention)
         double fx = Math.sin(yawRad);
         double fz = Math.cos(yawRad);
         double rx = fz;
@@ -31,10 +32,9 @@ public final class ObservationBuilder {
         double relFwd = dx * fx + dz * fz;
         double relRight = dx * rx + dz * rz;
 
-        Vec3 sv = self.getDeltaMovement();
-        Vec3 ov = opp.getDeltaMovement();
-        double dvx = ov.x - sv.x;
-        double dvz = ov.z - sv.z;
+        // Velocities are sim units (blocks/sec), tracked by FighterAgent.
+        double dvx = oppVxBps - selfVxBps;
+        double dvz = oppVzBps - selfVzBps;
         double relVelFwd = dvx * fx + dvz * fz;
         double relVelRight = dvx * rx + dvz * rz;
 
