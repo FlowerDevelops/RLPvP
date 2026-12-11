@@ -149,6 +149,17 @@ static void usage(const char *prog){
         prog,prog,prog,prog,prog);
 }
 
+/* Reward-check helpers: place a fighter exactly and build a no-move action. */
+static void rw_place(Fighter *f, float x, float z, float yaw, float hp){
+    memset(f,0,sizeof(*f));
+    f->x=x; f->z=z; f->yaw_deg=yaw; f->health=hp; f->on_ground=1;
+}
+static void rw_idle(int act[ACT_HEADS], int attack){
+    act[ACT_MOVE]=1; act[ACT_STRAFE]=1; act[ACT_TURN]=2;
+    act[ACT_JUMP]=0; act[ACT_SPRINT]=0; act[ACT_ATTACK]=attack;
+}
+#define REW_CHECK(cond,msg) do{ if(!(cond)){ printf("REWARD FAIL: %s\n", msg); return 1; } }while(0)
+
 static int cmd_selftest(void){
     printf("=== pvprl selftest ===\n");
     unsigned int seed=42u;
@@ -207,6 +218,116 @@ static int cmd_selftest(void){
     EpResult r1 = play_one(&a,&a,&sa,0.0f,0);
     EpResult r2 = play_one(&a,&a,&sb,0.0f,0);
     printf("determinism ok. r1(win=%d ticks=%d) r2(win=%d ticks=%d)\n", r1.win,r1.ticks,r2.win,r2.ticks);
+
+    /* 6. reward checks. aim_dist_scale=0 disables approach shaping; positions,
+     * yaws and cooldowns are set exactly. A at x=0 facing +X (yaw 90), B to its
+     * right; yaw 90 for B faces it away from A, yaw -90 faces it toward A.
+     * Facing shaping contributes at most +-0.01, hence the loose bounds. */
+    {
+        unsigned int rs=7u; float ra=0.f, rb=0.f; int aa[ACT_HEADS], ab[ACT_HEADS];
+
+        /* 6a. safe hit: A hits B while B faces away (cannot hit back).
+         * Expect 6 dmg + 1 hit + 2 safe-hit - 0.001 time + 0.01 facing ~= 9.01 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards safe_hit: ra=%.3f rb=%.3f (a_post_hit=%d)\n", ra,rb,sim.a.post_hit_ticks);
+        REW_CHECK(ra>8.9f && ra<9.1f, "safe hit (hit+out-of-reach bonuses)");
+        REW_CHECK(rb<-5.9f && rb>-6.1f, "safe hit victim pays damage taken only");
+        REW_CHECK(sim.a.post_hit_ticks==REW_DISENGAGE_WINDOW_TICKS, "disengage window opens after untouched hit");
+
+        /* 6b. trade hit: both face each other and both attack -> no safe-hit bonus.
+         * Expect 6 dealt + 1 hit - 6 taken ~= 1.01 for each */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,-90.f,20.f);
+        rw_idle(aa,1); rw_idle(ab,1);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards trade_hit: ra=%.3f rb=%.3f\n", ra,rb);
+        REW_CHECK(ra>0.9f && ra<1.1f, "trade hit gets no safe-hit bonus (a)");
+        REW_CHECK(rb>0.9f && rb<1.1f, "trade hit gets no safe-hit bonus (b)");
+
+        /* 6c. dodge: B swings and misses (facing away) at striking range.
+         * Expect A += 1 dodge ~= 1.01 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        rw_idle(aa,0); rw_idle(ab,1);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards dodge: ra=%.3f rb=%.3f\n", ra,rb);
+        REW_CHECK(ra>0.9f && ra<1.1f, "dodge bonus for untouched near-range whiff");
+
+        /* 6d. dodge control: same whiff from far away must not pay (anti-farm).
+         * Expect A ~= 0.01 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,90.f,20.f);
+        rw_idle(aa,0); rw_idle(ab,1);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards dodge_far: ra=%.3f rb=%.3f\n", ra,rb);
+        REW_CHECK(ra>-0.1f && ra<0.1f, "no dodge bonus for far-away whiff");
+
+        /* 6e. disengage: after the 6a hit, A backs out of range untouched -> +1 once */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* the hit */
+        int disengage_count=0;
+        for(int k=0;k<10;k++){
+            rw_idle(aa,0); aa[ACT_MOVE]=0; /* back away */
+            rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+            if(ra>0.5f) disengage_count++;
+        }
+        printf("rewards disengage: count=%d\n", disengage_count);
+        REW_CHECK(disengage_count==1, "disengage bonus paid exactly once after hit-and-retreat");
+
+        /* 6f. disengage cancelled: B hits A during the retreat window -> no bonus */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,-90.f,20.f);
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* A hits B, window opens */
+        disengage_count=0;
+        for(int k=0;k<10;k++){
+            rw_idle(aa,0); aa[ACT_MOVE]=0;
+            rw_idle(ab, k==0 ? 1 : 0); /* B hits A on the first retreat tick */
+            sim_step(&sim,aa,ab,&ra,&rb);
+            if(ra>0.5f) disengage_count++;
+        }
+        printf("rewards disengage_cancelled: count=%d\n", disengage_count);
+        REW_CHECK(disengage_count==0, "no disengage bonus when hit during retreat");
+
+        /* 6g. flawless kill win: B (6hp) dies to one safe hit, A untouched at full hp.
+         * Expect 6+1+2 + 5 win + 2 healthy-win + 3 flawless ~= 19.01 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,6.f);
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards flawless_win: ra=%.3f rb=%.3f done=%d winner=%d\n", ra,rb,sim.done,sim.winner);
+        REW_CHECK(sim.done && sim.winner==1, "kill win ends episode with winner=a");
+        REW_CHECK(ra>18.9f && ra<19.1f, "flawless healthy kill win pays win+health+flawless bonuses");
+        REW_CHECK(rb<-10.9f && rb>-11.1f, "loser pays damage taken + lose only");
+
+        /* 6h. damaged kill win: A at 8hp having taken damage -> no flawless bonus,
+         * health bonus scales down (2 * 8/20 = 0.8). Expect ~= 14.81 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,8.f); sim.a.dmg_taken_total=12.f;
+        rw_place(&sim.b, 2.f,0.f,90.f,6.f);
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards damaged_win: ra=%.3f rb=%.3f\n", ra,rb);
+        REW_CHECK(ra>14.7f && ra<14.9f, "damaged win: no flawless bonus, health bonus scaled by remaining hp");
+
+        /* 6i. timeout decision unchanged: higher hp wins quarter reward, no kill bonuses.
+         * Expect A ~= 1.25 - 0.001 + 0.01 = 1.26 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,-90.f,14.f);
+        sim.tick = MAX_TICKS-1;
+        rw_idle(aa,0); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards timeout: ra=%.3f rb=%.3f done=%d winner=%d\n", ra,rb,sim.done,sim.winner);
+        REW_CHECK(sim.done && sim.winner==1, "timeout goes to higher-health fighter");
+        REW_CHECK(ra>1.1f && ra<1.4f, "timeout win pays only the quarter win reward");
+    }
+#undef REW_CHECK
 
     printf("SELFTEST PASS\n");
     return 0;

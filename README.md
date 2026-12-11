@@ -64,8 +64,13 @@ Looked up from Fabric's official pages:
 
 ### Rewards
 - `+1.0 * damage dealt`
-- `-1.0 * damage taken`
-- `+5.0` win / `-5.0` loss (small ±1.25 for timeout health advantage)
+- `-1.0 * damage taken` (getting hit hurts, so not getting hit pays off directly)
+- `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward)
+- `+2.0` for hitting while the opponent is out of reach (`REW_SAFE_HIT_BONUS`): the opponent could not hit back that tick because their attack is on cooldown, they are facing away outside the attack cone, or you are in hurt i-frames
+- `+1.0` for hit-and-disengage (`REW_DISENGAGE_BONUS`): land a hit, then leave the opponent's attack range within 12 ticks without taking damage (cancelled if you get hit first)
+- `+1.0` for dodging (`REW_DODGE_BONUS`): the opponent swings and misses at near-striking range (within `attack_range + 1.0`) while you are not in hurt i-frames; the range gate stops farming it from far away
+- `+5.0` win / `-5.0` loss, plus on a kill win up to `+2.0` scaled by the winner's remaining health and `+3.0` more for a flawless win (no damage taken all episode)
+- small ±1.25 for timeout health advantage (timeout wins get no kill-win bonuses)
 - `-0.001` per tick (anti-stall)
 - small distance-closing shaping (`aim_distance_scale_initial=0.01`) faded over training (disabled/faded to near-zero in long training)
 

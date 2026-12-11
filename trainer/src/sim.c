@@ -114,6 +114,38 @@ static float dist2d(const Fighter *a, const Fighter *b){
     float dx=a->x-b->x, dz=a->z-b->z; return sqrtf(dx*dx+dz*dz);
 }
 
+static float facing_dot_to(const Fighter *self, const Fighter *opp){
+    float dx=opp->x-self->x, dz=opp->z-self->z;
+    float d=sqrtf(dx*dx+dz*dz);
+    if(d<1e-5f) return 0.f;
+    float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
+    return (dx/d)*fx + (dz/d)*fz;
+}
+
+/* Could atk hit def this tick, ignoring whether atk chose to attack?
+ * Positional/cooldown readiness only (range, cone, cooldowns, hurt i-frames):
+ * this is what "out of reach" means for the safe-hit reward. */
+static int can_hit_now(const Fighter *atk, const Fighter *def, float dist){
+    if(dist>ATTACK_RANGE || dist<1e-5f) return 0;
+    if(atk->attack_cd>0 || def->hurt_time>0) return 0;
+    return facing_dot_to(atk,def) >= ATTACK_MIN_FACING_DOT;
+}
+
+/* Hit-and-disengage bookkeeping for one fighter after attacks resolve.
+ * Landing a hit (untouched that tick) opens a window; leaving attack range
+ * before it expires pays REW_DISENGAGE_BONUS once. Taking damage, or letting
+ * the window expire, cancels it. */
+static void disengage_reward(Fighter *f, float dealt, float taken, float dist, float *rew){
+    if(dealt>0.f){
+        f->post_hit_ticks = (taken>0.f) ? 0 : REW_DISENGAGE_WINDOW_TICKS;
+        return;
+    }
+    if(f->post_hit_ticks<=0) return;
+    if(taken>0.f){ f->post_hit_ticks=0; return; }
+    if(dist>ATTACK_RANGE){ *rew += REW_DISENGAGE_BONUS; f->post_hit_ticks=0; return; }
+    if(--f->post_hit_ticks<0) f->post_hit_ticks=0;
+}
+
 void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     const Fighter *self = (who==1)?&s->a:&s->b;
     const Fighter *opp  = (who==1)?&s->b:&s->a;
@@ -165,12 +197,14 @@ void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     out[O_FACING_DOT] = clampf(facing_dot, -1.f, 1.f);
 }
 
-static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dealt){
+static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dealt, int *swung){
     Fighter *self = (who==1)?&s->a:&s->b;
     Fighter *opp  = (who==1)?&s->b:&s->a;
     *dmg_dealt = 0.f;
+    if(swung) *swung = 0;
     if(act[ACT_ATTACK] != 1) return;
     if(self->attack_cd > 0) return;
+    if(swung) *swung = 1; /* swing consumed the cooldown, hit or miss */
     self->attack_cd = ATTACK_COOLDOWN_TICKS;
     float dx = opp->x - self->x;
     float dz = opp->z - self->z;
@@ -178,7 +212,7 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
     if(dist > ATTACK_RANGE || dist < 1e-5f) return;
     float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
     float dot = (dx/dist)*fx + (dz/dist)*fz;
-    if(dot < 0.70f) return; /* ~45 deg cone (curriculum): legit crosshair hits need precise aim; 0.85 was too strict to learn, 0.5/~60 deg was the old unrealistic cone */
+    if(dot < ATTACK_MIN_FACING_DOT) return; /* ~45 deg cone (curriculum): legit crosshair hits need precise aim; 0.85 was too strict to learn, 0.5/~60 deg was the old unrealistic cone */
     if(opp->hurt_time > 0) return;
     float dmg = ATTACK_DAMAGE;
     opp->health -= dmg;
@@ -194,9 +228,19 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     float prev_dist = dist2d(&s->a, &s->b);
     fighter_step(&s->a, &s->b, act_a);
     fighter_step(&s->b, &s->a, act_b);
+    /* Combat geometry just before attacks resolve (positions do not change
+     * during attacks): retaliation readiness + hurt i-frames, captured for
+     * both fighters up front so the safe-hit reward is order-independent. */
+    float dist_now = dist2d(&s->a, &s->b);
+    int a_hurt_pre = s->a.hurt_time, b_hurt_pre = s->b.hurt_time;
+    int a_can_hit_b = can_hit_now(&s->a, &s->b, dist_now);
+    int b_can_hit_a = can_hit_now(&s->b, &s->a, dist_now);
     float dmg_a=0.f, dmg_b=0.f;
-    try_attack(s, 1, act_a, &dmg_a);
-    try_attack(s, 2, act_b, &dmg_b);
+    int swung_a=0, swung_b=0;
+    try_attack(s, 1, act_a, &dmg_a, &swung_a);
+    try_attack(s, 2, act_b, &dmg_b, &swung_b);
+    s->a.dmg_taken_total += dmg_b;
+    s->b.dmg_taken_total += dmg_a;
 
     float ra = 0.f, rb = 0.f;
     ra += dmg_a * REW_DAMAGE_DEALT;
@@ -206,8 +250,24 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     ra += REW_TIME_PENALTY;
     rb += REW_TIME_PENALTY;
 
+    /* Landing a hit: flat bonus per hit, on top of the per-damage reward. */
+    if(dmg_a>0.f) ra += REW_HIT_BONUS;
+    if(dmg_b>0.f) rb += REW_HIT_BONUS;
+    /* Hitting while the opponent is out of reach: they could not hit back
+     * this tick (on cooldown, facing away, or attacker in hurt i-frames). */
+    if(dmg_a>0.f && !b_can_hit_a) ra += REW_SAFE_HIT_BONUS;
+    if(dmg_b>0.f && !a_can_hit_b) rb += REW_SAFE_HIT_BONUS;
+    /* Not getting hit: opponent swung and missed at near-striking range while
+     * the defender was vulnerable (not in i-frames). Range-gated so staying
+     * far away cannot farm it. */
+    if(swung_b && dmg_b<=0.f && a_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN) ra += REW_DODGE_BONUS;
+    if(swung_a && dmg_a<=0.f && b_hurt_pre<=0 && dist_now<=ATTACK_RANGE+REW_DODGE_RANGE_MARGIN) rb += REW_DODGE_BONUS;
+    /* Hit-and-disengage: leave opponent range untouched shortly after a hit. */
+    disengage_reward(&s->a, dmg_a, dmg_b, dist_now, &ra);
+    disengage_reward(&s->b, dmg_b, dmg_a, dist_now, &rb);
+
     {
-        float new_dist = dist2d(&s->a, &s->b);
+        float new_dist = dist_now;
         float delta = prev_dist - new_dist; /* positive when closer */
         /* Approach shaping (fades with aim_dist_scale). */
         if(s->aim_dist_scale > 0.f){
@@ -232,8 +292,17 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     s->tick++;
     if(s->a.health <= 0.f || s->b.health <= 0.f || s->tick >= MAX_TICKS){
         s->done = 1;
-        if(s->b.health <= 0.f && s->a.health > 0.f){ s->winner=1; ra += REW_WIN; rb += REW_LOSE; }
-        else if(s->a.health <= 0.f && s->b.health > 0.f){ s->winner=2; rb += REW_WIN; ra += REW_LOSE; }
+        if(s->b.health <= 0.f && s->a.health > 0.f){
+            s->winner=1; ra += REW_WIN; rb += REW_LOSE;
+            /* Winning while healthy pays more; a flawless (untouched) win pays most. */
+            ra += REW_WIN_HEALTH_BONUS_MAX * (s->a.health / MAX_HEALTH);
+            if(s->a.dmg_taken_total <= 0.f) ra += REW_FLAWLESS_WIN_BONUS;
+        }
+        else if(s->a.health <= 0.f && s->b.health > 0.f){
+            s->winner=2; rb += REW_WIN; ra += REW_LOSE;
+            rb += REW_WIN_HEALTH_BONUS_MAX * (s->b.health / MAX_HEALTH);
+            if(s->b.dmg_taken_total <= 0.f) rb += REW_FLAWLESS_WIN_BONUS;
+        }
         else {
             if(s->a.health > s->b.health) { s->winner=1; ra += REW_WIN*0.25f; rb += REW_LOSE*0.25f; }
             else if(s->b.health > s->a.health) { s->winner=2; rb += REW_WIN*0.25f; ra += REW_LOSE*0.25f; }
@@ -274,6 +343,6 @@ void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
     out[ACT_JUMP] = (s->tick % 40 == 0) ? 1 : 0;
 
     /* attack when facing and in range */
-    if(dist <= ATTACK_RANGE && dot > 0.7f && self->attack_cd == 0) out[ACT_ATTACK]=1;
+    if(dist <= ATTACK_RANGE && dot > ATTACK_MIN_FACING_DOT && self->attack_cd == 0) out[ACT_ATTACK]=1;
     else out[ACT_ATTACK]=0;
 }

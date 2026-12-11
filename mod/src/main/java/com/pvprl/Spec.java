@@ -59,10 +59,21 @@ public final class Spec {
     public static final float FRICTION_GROUND = 0.8f;
     public static final float KNOCKBACK_BPS = 4.0f; // sim: KNOCKBACK(0.4) * 10
 
+    // Attack cone (must match trainer): attacker facing dot needed to hit
+    public static final float ATTACK_MIN_FACING_DOT = 0.70f;
+
     // Rewards (must match trainer)
     public static final float REW_DAMAGE_DEALT = 1.0f;
     public static final float REW_DAMAGE_TAKEN = -1.0f;
     public static final float REW_WIN = 5.0f;
     public static final float REW_LOSE = -5.0f;
     public static final float REW_TIME_PENALTY = -0.001f;
+    public static final float REW_HIT_BONUS = 1.0f;          // per landed hit, on top of per-damage
+    public static final float REW_SAFE_HIT_BONUS = 2.0f;     // hit opponent cannot return that tick (out of reach)
+    public static final float REW_DISENGAGE_BONUS = 1.0f;    // hit, then leave opponent range untouched in window
+    public static final int REW_DISENGAGE_WINDOW_TICKS = 12;
+    public static final float REW_DODGE_BONUS = 1.0f;        // opponent swung and missed at near-striking range
+    public static final float REW_DODGE_RANGE_MARGIN = 1.0f;
+    public static final float REW_WIN_HEALTH_BONUS_MAX = 2.0f; // kill-win bonus scaled by remaining health
+    public static final float REW_FLAWLESS_WIN_BONUS = 3.0f;   // win having taken no damage all episode
 }

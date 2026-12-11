@@ -55,6 +55,7 @@
 #define ATTACK_RANGE 3.0f
 #define ATTACK_COOLDOWN_TICKS 10
 #define ATTACK_DAMAGE 6.0f
+#define ATTACK_MIN_FACING_DOT 0.70f /* attacker must face defender at least this much to hit (~45 deg cone) */
 #define MAX_HEALTH 20.0f
 #define KNOCKBACK 0.4f
 #define HURT_TICKS 10
@@ -65,6 +66,26 @@
 #define REW_WIN 5.0f
 #define REW_LOSE (-5.0f)
 #define REW_TIME_PENALTY (-0.001f)
+/* Landing a hit (per landed hit, on top of REW_DAMAGE_DEALT * damage). */
+#define REW_HIT_BONUS 1.0f
+/* Hitting while out of the opponent's reach: bonus when a landed hit cannot
+ * be returned that same tick (opponent attack on cooldown, opponent facing
+ * away outside the attack cone, or attacker in hurt i-frames). */
+#define REW_SAFE_HIT_BONUS 2.0f
+/* Hit-and-disengage: landed a hit, then moved out of opponent attack range
+ * without taking damage within REW_DISENGAGE_WINDOW_TICKS ticks. */
+#define REW_DISENGAGE_BONUS 1.0f
+#define REW_DISENGAGE_WINDOW_TICKS 12
+/* Not getting hit: opponent swung and missed while at near-striking range
+ * (<= ATTACK_RANGE + REW_DODGE_RANGE_MARGIN) and the defender was not in hurt
+ * i-frames. The range gate stops farming it by staying far away. */
+#define REW_DODGE_BONUS 1.0f
+#define REW_DODGE_RANGE_MARGIN 1.0f
+/* Winning: on a kill win, up to this much extra scaled by the winner's
+ * remaining health fraction, plus a flat bonus for a flawless win (no damage
+ * taken at all during the episode). Timeout decisions get neither. */
+#define REW_WIN_HEALTH_BONUS_MAX 2.0f
+#define REW_FLAWLESS_WIN_BONUS 3.0f
 #define REW_AIM_DIST_SCALE_INITIAL 0.01f
 #define REW_AIM_DIST_FADE_STEPS 2000000
 /* Shaping (small, to reduce spinning / encourage engagement) */

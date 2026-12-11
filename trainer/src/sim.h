@@ -13,6 +13,8 @@ typedef struct {
     int attack_cd;  /* ticks until can attack */
     int hurt_time;  /* invuln ticks */
     int on_ground;
+    int post_hit_ticks;    /* >0: ticks left to exit opponent range untouched after a landed hit (disengage bonus) */
+    float dmg_taken_total; /* cumulative damage taken this episode (flawless-win check) */
 } Fighter;
 
 typedef struct {
