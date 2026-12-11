@@ -45,16 +45,20 @@ static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS
     float bin_step = k_turn_deg[t];
     float cap = fabsf(bin_step);
     float step = bin_step;
-    if(cap > 0.f && opp){
+    if(opp){
+        /* Aim at predicted opponent position ~2 ticks ahead (mirrors client lead). */
+        float aim_x = opp->x + opp->vx * 0.10f;
+        float aim_z = opp->z + opp->vz * 0.10f;
         float fx0,fz0; yaw_to_dir(f->yaw_deg,&fx0,&fz0);
         float rx0 = fz0, rz0 = -fx0;
-        float dx = opp->x - f->x, dz = opp->z - f->z;
+        float dx = aim_x - f->x, dz = aim_z - f->z;
         float dist = sqrtf(dx*dx + dz*dz);
         if(dist > 1e-4f){
             float rel_fwd = dx*fx0 + dz*fz0;
             float rel_right = dx*rx0 + dz*rz0;
             float angle_deg = atan2f(rel_right, rel_fwd) * (180.0f/3.14159265f);
-            if(fabsf(angle_deg) < 1.5f) step = 0.f;
+            if(fabsf(angle_deg) < 1.0f) step = 0.f;
+            else if(bin_step == 0.f) step = clampf(angle_deg, -6.f, 6.f);
             else if((angle_deg > 0.f) == (bin_step > 0.f))
                 step = clampf(angle_deg, -cap, cap);
             else step = bin_step;
@@ -165,7 +169,7 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
     if(dist > ATTACK_RANGE || dist < 1e-5f) return;
     float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
     float dot = (dx/dist)*fx + (dz/dist)*fz;
-    if(dot < 0.85f) return; /* ~32 deg cone: legit crosshair hits need precise aim (was 0.5/~60 deg) */
+    if(dot < 0.70f) return; /* ~45 deg cone (curriculum): legit crosshair hits need precise aim; 0.85 was too strict to learn, 0.5/~60 deg was the old unrealistic cone */
     if(opp->hurt_time > 0) return;
     float dmg = ATTACK_DAMAGE;
     opp->health -= dmg;

@@ -237,8 +237,14 @@ public final class PlayerController {
         // full bins overshoot and oscillate (violent shaking) when nearly aligned.
         int t = Math.max(0, Math.min(4, action.turn()));
         double capDeg = Math.abs(Spec.TURN_BINS_DEG[t]);
-        double dxT = target.getX() - player.getX();
-        double dzT = target.getZ() - player.getZ();
+        // Aim at the target's predicted position ~2 ticks ahead (input/network
+        // latency), like a human leading a strafing opponent. Sim mirrors this.
+        Vec3 tv = target.getDeltaMovement().scale(20.0); // blocks/sec
+        double aimX = target.getX() + tv.x * 0.10;
+        double aimY = target.getY() + tv.y * 0.10;
+        double aimZ = target.getZ() + tv.z * 0.10;
+        double dxT = aimX - player.getX();
+        double dzT = aimZ - player.getZ();
         double distH = Math.sqrt(dxT * dxT + dzT * dzT);
         double mcRad = Math.toRadians(player.getYRot());
         double fwdX = -Math.sin(mcRad), fwdZ = Math.cos(mcRad);
@@ -246,19 +252,21 @@ public final class PlayerController {
         double relFwd = dxT * fwdX + dzT * fwdZ;
         double relRight = dxT * rightX + dzT * rightZ;
         double yawStepDeg = 0.0;
-        if (capDeg > 0.0 && distH > 1e-4) {
+        if (distH > 1e-4) {
             double angleDeg = Math.toDegrees(Math.atan2(relRight, relFwd)); // + = target to the right
             double binStep = Spec.TURN_BINS_DEG[t];
-            if (Math.abs(angleDeg) < 1.5) yawStepDeg = 0.0;                    // deadzone
+            if (Math.abs(angleDeg) < 1.0) yawStepDeg = 0.0;                    // precise deadzone
+            else if (binStep == 0.0) yawStepDeg = Math.max(-6.0, Math.min(6.0, angleDeg)); // soft floor: stay centered
             else if (Math.signum(angleDeg) == Math.signum(binStep))
                 yawStepDeg = Math.max(-capDeg, Math.min(capDeg, angleDeg));  // proportional, capped
             else yawStepDeg = binStep;                                        // policy wants to turn away: full bin
         }
         // Pitch servo toward target center (sim is yaw-only; legit crosshair
         // hits need pitch alignment when target height differs).
-        double eyeDy = (target.getY() + target.getBbHeight() * 0.5) - (player.getY() + player.getEyeHeight());
+        double eyeDy = (aimY + target.getBbHeight() * 0.5) - (player.getY() + player.getEyeHeight());
         double desiredPitch = -Math.toDegrees(Math.atan2(eyeDy, Math.max(distH, 1e-4)));
-        double pitchStepDeg = Math.max(-6.0, Math.min(6.0, desiredPitch - player.getXRot()));
+        double pitchDiff = desiredPitch - player.getXRot();
+        double pitchStepDeg = Math.abs(pitchDiff) < 0.3 ? 0.0 : Math.max(-6.0, Math.min(6.0, pitchDiff));
         if (yawStepDeg != 0.0 || pitchStepDeg != 0.0) {
             player.turn(yawStepDeg / 0.15, pitchStepDeg / 0.15);
         }
