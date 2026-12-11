@@ -15,7 +15,8 @@ add_executable(pvprl_trainer
   src/serve.c
 )
 target_include_directories(pvprl_trainer PRIVATE src ../shared)
-target_link_libraries(pvprl_trainer m)
+find_package(Threads REQUIRED)
+target_link_libraries(pvprl_trainer m Threads::Threads)
 if(OpenMP_C_FOUND)
   target_link_libraries(pvprl_trainer OpenMP::OpenMP_C)
   target_compile_definitions(pvprl_trainer PRIVATE PVPRL_OMP=1)

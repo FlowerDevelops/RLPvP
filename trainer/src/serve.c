@@ -20,6 +20,11 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/select.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/sysinfo.h>
+#endif
 #define _GNU_SOURCE
 
 #define SERVE_ROLLOUT 1024
@@ -126,31 +131,47 @@ static void* client_thread(void *p){
     return NULL;
 }
 
-/* Self-play training thread: keeps improving policy against itself/scripted while server runs. */
-static void* selfplay_thread(void *arg){
-    Shared *sh = (Shared*)arg;
+typedef struct { Shared *sh; int worker_id; } WorkerArg;
+
+/* Self-play training worker: collects rollouts using a local copy of actor/critic,
+ * then applies PPO update under lock. Multiple workers = multithreaded training. */
+static void* selfplay_worker(void *arg){
+    WorkerArg *wa = (WorkerArg*)arg;
+    Shared *sh = wa->sh;
+    unsigned int seed = (unsigned int)time(NULL) ^ (unsigned int)(wa->worker_id*2654435761u);
+    free(wa);
+
     while(!g_serve_stop){
+        /* snapshot current policy */
         pthread_mutex_lock(&sh->mu);
-        /* small rollout of self-play */
+        Actor actor = sh->actor;
+        Critic critic = sh->critic;
+        /* pick opponents from pool */
+        const Actor *opp_latest = NULL;
+        Actor opp_snap;
+        int use_scripted = (randf01(&seed) < 0.25f);
+        if(!use_scripted){
+            const Actor *p = pool_pick(&sh->pool, &seed, 0.8f);
+            if(p){ opp_snap = *p; opp_latest = &opp_snap; }
+            else use_scripted = 1;
+        }
+        pthread_mutex_unlock(&sh->mu);
+
         Rollout local; rollout_init(&local, 2048);
         Metrics tm; metrics_reset(&tm);
-        unsigned int seed = sh->seed++;
         float aim_scale = 0.002f;
         int steps_collected = 0;
         while(steps_collected < 2048 && !g_serve_stop){
-            int use_scripted = (randf01(&seed) < 0.30f);
-            const Actor *opp = NULL;
-            if(!use_scripted) opp = pool_pick(&sh->pool, &seed, 0.8f);
-            if(!opp) use_scripted = 1;
+            int scripted = use_scripted || (randf01(&seed) < 0.10f);
             Sim sim; sim_reset(&sim, &seed, aim_scale);
             float dmg_d=0,dmg_t=0;
             while(!sim.done && steps_collected < 2048){
                 float oa[OBS_DIM], ob[OBS_DIM]; sim_obs(&sim,1,oa); sim_obs(&sim,2,ob);
-                ForwardCache ca; actor_forward(&sh->actor, oa, &ca); actor_sample(&ca, &seed);
-                float val=0,h1[H1],z1[H1],h2[H2],z2[H2]; critic_forward(&sh->critic, oa, &val, h1,z1,h2,z2);
+                ForwardCache ca; actor_forward(&actor, oa, &ca); actor_sample(&ca, &seed);
+                float val=0,h1[H1],z1[H1],h2[H2],z2[H2]; critic_forward(&critic, oa, &val, h1,z1,h2,z2);
                 int ab[ACT_HEADS];
-                if(use_scripted) scripted_action(&sim,2,ab);
-                else { ForwardCache cb; actor_forward(opp, ob, &cb); actor_greedy(&cb); memcpy(ab,cb.action,sizeof(ab)); }
+                if(scripted || !opp_latest) scripted_action(&sim,2,ab);
+                else { ForwardCache cb; actor_forward(opp_latest, ob, &cb); actor_greedy(&cb); memcpy(ab,cb.action,sizeof(ab)); }
                 float ha=sim.a.health,hb=sim.b.health; float ra,rb; sim_step(&sim,ca.action,ab,&ra,&rb);
                 dmg_d += fmaxf(0.f, hb-sim.b.health); dmg_t += fmaxf(0.f, ha-sim.a.health);
                 rollout_add(&local, oa, ca.action, ra, sim.done?1.f:0.f, val, ca.logp_total);
@@ -160,28 +181,34 @@ static void* selfplay_thread(void *arg){
             metrics_add(&tm, win, sim.tick, dmg_d, dmg_t);
         }
         rollout_compute_gae(&local, 0.f, sh->cfg.gamma, sh->cfg.lambda);
+
+        /* apply update to shared model */
+        pthread_mutex_lock(&sh->mu);
         float pl=0,vl=0,ent=0;
         ppo_update(&sh->actor, &sh->critic, &local, &sh->cfg, &sh->seed, &pl,&vl,&ent);
         sh->total_steps += local.count;
         sh->updates++;
+        long long upd = sh->updates;
+        long long steps = sh->total_steps;
         if(sh->updates % 25 == 0){
             actor_save(&sh->actor, sh->ckpt_path);
             char cp[760]; snprintf(cp,sizeof(cp),"%s.critic",sh->ckpt_path); critic_save(&sh->critic,cp);
             pool_add(&sh->pool, &sh->actor, sh->total_steps);
-            fprintf(stderr, "[serve] selfplay steps=%lld updates=%lld pl=%.4f vl=%.4f ent=%.3f\n", sh->total_steps, sh->updates, pl, vl, ent);
+            fprintf(stderr, "[serve] selfplay steps=%lld updates=%lld pl=%.4f vl=%.4f ent=%.3f\n", steps, upd, pl, vl, ent);
             metrics_print(&tm, "selfplay", stderr);
         }
-        rollout_free(&local);
         pthread_mutex_unlock(&sh->mu);
-        /* don't hog CPU completely; but keep it fast */
-        struct timespec ts={0, 1000*1000}; nanosleep(&ts, NULL);
+        rollout_free(&local);
     }
     return NULL;
 }
 
-int run_serve(const char *checkpoint_path, const char *save_path, int port){
+int run_serve(const char *checkpoint_path, const char *save_path, int port, int threads){
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
+
+    if(threads < 1) threads = 1;
+    if(threads > 64) threads = 64;
 
     Shared sh; memset(&sh,0,sizeof(sh));
     pthread_mutex_init(&sh.mu, NULL);
@@ -205,8 +232,13 @@ int run_serve(const char *checkpoint_path, const char *save_path, int port){
     if(sh.pool.count==0) pool_add(&sh.pool, &sh.actor, 0);
     rollout_init(&sh.roll, SERVE_ROLLOUT);
 
-    /* self-play background thread */
-    pthread_t spt; pthread_create(&spt, NULL, selfplay_thread, &sh);
+    /* self-play training workers (multithreaded) */
+    pthread_t *workers = (pthread_t*)calloc((size_t)threads, sizeof(pthread_t));
+    for(int i=0;i<threads;i++){
+        WorkerArg *wa = (WorkerArg*)malloc(sizeof(WorkerArg));
+        wa->sh = &sh; wa->worker_id = i;
+        pthread_create(&workers[i], NULL, selfplay_worker, wa);
+    }
 
     int sfd = socket(AF_INET, SOCK_STREAM, 0);
     if(sfd < 0){ perror("socket"); return 1; }
@@ -217,7 +249,9 @@ int run_serve(const char *checkpoint_path, const char *save_path, int port){
     addr.sin_port = htons((uint16_t)port);
     if(bind(sfd, (struct sockaddr*)&addr, sizeof(addr)) < 0){ perror("bind"); close(sfd); return 1; }
     if(listen(sfd, 16) < 0){ perror("listen"); close(sfd); return 1; }
-    fprintf(stderr, "[serve] listening on 0.0.0.0:%d (checkpoint=%s)\n", port, sh.ckpt_path);
+    fprintf(stderr, "[serve] listening on 0.0.0.0:%d (checkpoint=%s) threads=%d\n", port, sh.ckpt_path, threads);
+    fprintf(stderr, "[serve] self-play training is running. Connect a client to play/train against the model.\n");
+    fprintf(stderr, "[serve] Minecraft mod: /pvprl start player  then /pvprl connect 127.0.0.1 %d\n", port);
 
     while(!g_serve_stop){
         struct sockaddr_in caddr; socklen_t clen=sizeof(caddr);
@@ -231,7 +265,8 @@ int run_serve(const char *checkpoint_path, const char *save_path, int port){
 
     close(sfd);
     g_serve_stop = 1;
-    pthread_join(spt, NULL);
+    for(int i=0;i<threads;i++) pthread_join(workers[i], NULL);
+    free(workers);
     pthread_mutex_lock(&sh.mu);
     actor_save(&sh.actor, sh.ckpt_path);
     char cp[760]; snprintf(cp,sizeof(cp),"%s.critic",sh.ckpt_path); critic_save(&sh.critic,cp);

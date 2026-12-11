@@ -111,13 +111,33 @@ Jar: `mod/build/libs/pvprl-0.1.0.jar`
 
 ```bash
 ./trainer/build/pvprl_trainer train \
-  --steps 200000 \
-  --rollout 2048 \
-  --eval-every 20000 \
-  --save-every 10000 \
-  --snapshot-every 20000 \
+  --steps 10000000000 \
+  --rollout 4096 \
+  --eval-every 2000000 \
+  --save-every 1000000 \
+  --snapshot-every 1000000 \
+  --scripted-prob 0.25 \
   --out ./run1
 ```
+
+## Train against itself + play against it (recommended, multithreaded)
+
+This starts **multithreaded self-play training** and also opens a TCP port so players can 1v1 the bot in Minecraft and the bot learns from those fights at the same time:
+
+```bash
+./trainer/build/pvprl_trainer serve \
+  --checkpoint ./run1/actor_latest.bin \
+  --save ./run1/actor_latest.bin \
+  --port 17777 \
+  --threads 4   # 0 = auto (CPU count)
+```
+
+Then in Minecraft (your own single-player/LAN/local world with the mod):
+```text
+/pvprl start player
+/pvprl connect 127.0.0.1 17777
+```
+The spawned bot fights the nearest player; observations/actions/rewards are sent to the trainer (`STEP`) for online PPO updates, while the trainer also keeps self-playing in background threads.
 
 Outputs:
 - `run1/actor_latest.bin` (policy checkpoint used by mod)
@@ -151,16 +171,18 @@ Evaluate a checkpoint vs scripted baseline:
 ```
 
 ### Commands
-- `/pvprl start [self|scripted|bridge]` — build arena near player, spawn two fighters, start matches
+- `/pvprl start [self|scripted|bridge|player]` — build arena and start
+- `/pvprl connect <host> <port>` — connect to `pvprl_trainer serve` (used by `player` mode for live learning)
 - `/pvprl stop` — stop session and save bridge state (if used)
 - `/pvprl stats` — show win rate, avg match length, avg damage, mode, checkpoint
 - `/pvprl reset` — reset stats counters
 - `/pvprl load <path>` — load an actor checkpoint for in-mod inference
 
 ### Modes
-- `self`: both fighters use the loaded checkpoint (in-Java MLP inference, no external process). Good for watching learned behavior.
-- `scripted`: baseline scripted opponent (no checkpoint required).
-- `bridge`: mod spawns the C trainer (`pvprl_trainer bridge --online-train`) and uses it for action selection + online PPO updates. The trainer binary must be findable (`pvprl/pvprl_trainer` in game dir, or on PATH).
+- `self`: both fighters use the loaded checkpoint (in-Java MLP inference). Good for watching learned behavior.
+- `scripted`: baseline scripted opponent.
+- `bridge`: mod spawns local C trainer (`pvprl_trainer bridge --online-train`) for action selection + online updates.
+- `player`: spawns one RL bot to fight the nearest real player and (when connected) streams training data to `pvprl_trainer serve`. This is the "play against it while it trains" mode.
 
 ## Bridge protocol (mod <-> C trainer)
 
