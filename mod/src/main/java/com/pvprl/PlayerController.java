@@ -18,7 +18,11 @@ import java.util.Locale;
  * Client-side controller: drives the local player using the trained policy.
  * Runs once per client tick (normal 20 ticks/sec game speed) and drives the
  * real key mappings, so movement uses vanilla physics/speeds. Works on any
- * server/world; no server restrictions.
+ * server/world; no server restrictions. All inputs go through the same vanilla
+ * paths a human's do: WASD/sprint/jump/attack key mappings, Entity.turn() for
+ * mouse look, and the attack key gated by the actual crosshair raycast
+ * (mc.hitResult) -- no direct gameMode.attack() calls, no hits while not
+ * looking at the target.
  * Observation frame: MC is left-handed (x east, z south) while the trainer sim
  * uses a math frame (x right, z up). The sim frame maps onto MC via an X-mirror,
  * under which the training-consistent observation is the physical FPS-relative
@@ -34,6 +38,7 @@ public final class PlayerController {
     private MlpPolicy policy;
     private String loadedFrom = "(none)";
     private int attackCooldown = 0;
+    private int attackPulseTicks = 0; // attack key currently held down (release next tick)
     private int tickCount = 0;
     private int targetId = -1;
     private String lastStatus = "stopped";
@@ -78,6 +83,8 @@ public final class PlayerController {
     private void releaseInputs(Minecraft mc) {
         if (mc == null) return;
         setMovementKeys(mc, false, false, false, false, false, false, false);
+        mc.options.keyAttack.setDown(false);
+        attackPulseTicks = 0;
         if (mc.player != null) {
             mc.player.input.keyPresses = Input.EMPTY;
             mc.player.setSprinting(false);
@@ -122,6 +129,7 @@ public final class PlayerController {
         // Fallback: if the window has no mouse grab we should not fight menus.
         if (!mc.mouseHandler.isMouseGrabbed()) { releaseInputs(mc); return; }
 
+        if (attackPulseTicks > 0) { mc.options.keyAttack.setDown(false); attackPulseTicks = 0; }
         if (attackCooldown > 0) attackCooldown--;
 
         // Ensure model is loaded (works on any server; no server restrictions)
@@ -222,12 +230,38 @@ public final class PlayerController {
     }
 
     private void applyAction(Minecraft mc, LocalPlayer player, LivingEntity target, Action action) {
-        // Turn (quantized mouse/aim yaw deltas)
-        float yaw = player.getYRot();
+        // --- Aim (legit mouse look via Entity.turn, the function real mouse
+        // movement ultimately calls; turn() scales inputs by 0.15 internally,
+        // so pass degrees/0.15). Yaw step is proportional to the actual angle
+        // to the target, capped by the policy's chosen turn bin (0/6/18 deg):
+        // full bins overshoot and oscillate (violent shaking) when nearly aligned.
         int t = Math.max(0, Math.min(4, action.turn()));
-        yaw += Spec.TURN_BINS_DEG[t]; // sim yaw == MC yaw under the X-mirror mapping
-        player.setYRot(yaw);
-        player.setYHeadRot(yaw);
+        double capDeg = Math.abs(Spec.TURN_BINS_DEG[t]);
+        double dxT = target.getX() - player.getX();
+        double dzT = target.getZ() - player.getZ();
+        double distH = Math.sqrt(dxT * dxT + dzT * dzT);
+        double mcRad = Math.toRadians(player.getYRot());
+        double fwdX = -Math.sin(mcRad), fwdZ = Math.cos(mcRad);
+        double rightX = -fwdZ, rightZ = fwdX;
+        double relFwd = dxT * fwdX + dzT * fwdZ;
+        double relRight = dxT * rightX + dzT * rightZ;
+        double yawStepDeg = 0.0;
+        if (capDeg > 0.0 && distH > 1e-4) {
+            double angleDeg = Math.toDegrees(Math.atan2(relRight, relFwd)); // + = target to the right
+            double binStep = Spec.TURN_BINS_DEG[t];
+            if (Math.abs(angleDeg) < 1.5) yawStepDeg = 0.0;                    // deadzone
+            else if (Math.signum(angleDeg) == Math.signum(binStep))
+                yawStepDeg = Math.max(-capDeg, Math.min(capDeg, angleDeg));  // proportional, capped
+            else yawStepDeg = binStep;                                        // policy wants to turn away: full bin
+        }
+        // Pitch servo toward target center (sim is yaw-only; legit crosshair
+        // hits need pitch alignment when target height differs).
+        double eyeDy = (target.getY() + target.getBbHeight() * 0.5) - (player.getY() + player.getEyeHeight());
+        double desiredPitch = -Math.toDegrees(Math.atan2(eyeDy, Math.max(distH, 1e-4)));
+        double pitchStepDeg = Math.max(-6.0, Math.min(6.0, desiredPitch - player.getXRot()));
+        if (yawStepDeg != 0.0 || pitchStepDeg != 0.0) {
+            player.turn(yawStepDeg / 0.15, pitchStepDeg / 0.15);
+        }
 
         // Movement inputs
         boolean forward = action.move() == 2;
@@ -245,18 +279,17 @@ public final class PlayerController {
         setMovementKeys(mc, forward, back, left, right, jump, shift, sprint);
         player.setSprinting(sprint);
 
-        // Attack (model-controlled; also allow when very close & facing enough)
+        // Attack (fully legit): pulse the real attack key for one tick, but
+        // only when vanilla's own crosshair raycast (mc.hitResult, updated by
+        // the game every frame from actual aim) is on the target entity.
+        // No direct gameMode.attack() -- hits happen exactly like a human's:
+        // crosshair on target, attack-speed cooldown and miss penalty apply.
         if (action.attack() == 1 && attackCooldown <= 0) {
-            double dx = target.getX() - player.getX();
-            double dz = target.getZ() - player.getZ();
-            double dist = Math.sqrt(dx * dx + dz * dz);
-            double yawRad = Math.toRadians(player.getYRot());
-            double fx = -Math.sin(yawRad);
-            double fz = Math.cos(yawRad);
-            double dot = dist > 1e-5 ? (dx / dist) * fx + (dz / dist) * fz : -1;
-            if (dist <= Spec.ATTACK_RANGE + 0.6 && dot > 0.2 && mc.gameMode != null) {
-                mc.gameMode.attack(player, target);
-                player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
+            if (mc.hitResult instanceof net.minecraft.world.phys.EntityHitResult ehr
+                    && ehr.getType() == net.minecraft.world.phys.HitResult.Type.ENTITY
+                    && ehr.getEntity() == target) {
+                mc.options.keyAttack.setDown(true);
+                attackPulseTicks = 1;
                 attackCooldown = Spec.ATTACK_COOLDOWN_TICKS;
             }
         }
