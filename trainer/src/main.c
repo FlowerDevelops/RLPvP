@@ -350,7 +350,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards crit_fall: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
-        REW_CHECK(ra>15.9f && ra<16.1f, "falling hit pays crit damage + crit bonus");
+        REW_CHECK(ra>13.9f && ra<14.1f, "falling hit pays crit damage + crit bonus");
         REW_CHECK(sim.b.health==11.0f, "crit deals 1.5x damage (9)");
 
         /* 6k. rising control: A hits B while airborne but rising (vy>0) -> no crit.
@@ -406,7 +406,7 @@ static int cmd_selftest(void){
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup: ra=%.3f a_on_ground=%d\n", ra, sim.a.on_ground);
-        REW_CHECK(ra>0.45f && ra<0.6f && sim.a.on_ground==0, "jump takeoff in range facing opponent pays setup bonus");
+        REW_CHECK(ra>0.2f && ra<0.35f && sim.a.on_ground==0, "jump takeoff in range facing opponent pays setup bonus");
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
@@ -505,8 +505,8 @@ static int cmd_selftest(void){
         }
         printf("rewards combo: hit1=%.3f hit2=%.3f hit3=%.3f combo=%d\n", hit_ra[0],hit_ra[1],hit_ra[2],sim.a.combo);
         REW_CHECK(sim.a.combo==3, "three untouched hits build combo of 3");
-        REW_CHECK(hit_ra[1]-hit_ra[0]>1.4f && hit_ra[1]-hit_ra[0]<1.6f, "second hit: patient + combo level 2");
-        REW_CHECK(hit_ra[2]-hit_ra[1]>0.4f && hit_ra[2]-hit_ra[1]<0.6f, "third hit: combo escalates by one level");
+        REW_CHECK(hit_ra[1]-hit_ra[0]>1.9f && hit_ra[1]-hit_ra[0]<2.1f, "second hit: patient + combo level 2");
+        REW_CHECK(hit_ra[2]-hit_ra[1]>0.9f && hit_ra[2]-hit_ra[1]<1.1f, "third hit: combo escalates by one level");
         /* break: B (now facing A) hits A once */
         sim.b.yaw_deg=-90.f; sim.b.attack_cd=0;
         rw_idle(aa,0); rw_idle(ab,1);
@@ -523,7 +523,51 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards combo_break: post_break_hit=%.3f combo=%d\n", ra, sim.a.combo);
         REW_CHECK(sim.a.combo==1, "first hit after break restarts combo at 1");
-        REW_CHECK(hit_ra[2]-ra>0.9f && hit_ra[2]-ra<1.1f, "post-break hit loses exactly the combo level-3 bonus");
+        REW_CHECK(hit_ra[2]-ra>1.9f && hit_ra[2]-ra<2.1f, "post-break hit loses exactly the combo level-3 bonus");
+
+        /* 6v. crits don't build combos: two falling crits in a row leave the
+         * combo at 0 and pay no combo bonus; a grounded hit after them still
+         * starts at combo 1. (Crit spam must not also farm the combo ladder.) */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,30.f);
+        for(int c=0;c<2;c++){
+            sim.a.on_ground=0; sim.a.y=1.5f; sim.a.vy=-3.f; sim.a.attack_cd=0; sim.b.hurt_time=0;
+            rw_idle(aa,1); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+            if(c==1) REW_CHECK(ra>14.9f && ra<15.1f, "second crit pays no combo bonus");
+        }
+        printf("rewards crit_no_combo: combo=%d b_hp=%.1f\n", sim.a.combo, sim.b.health);
+        REW_CHECK(sim.a.combo==0, "crits do not build combo");
+        REW_CHECK(sim.b.health==12.0f, "two crits dealt 9 each (control)");
+
+        /* 6w. hybrid: grounded hits build the combo, a crit in between neither
+         * increments nor pays it, and the next grounded hit resumes the chain. */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,30.f);
+        for(int h=0;h<2;h++){ /* two grounded hits -> combo 2 */
+            while(sim.a.attack_cd>0){
+                rw_idle(aa,0); rw_idle(ab,0);
+                sim_step(&sim,aa,ab,&ra,&rb);
+            }
+            rw_idle(aa,1); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+        }
+        REW_CHECK(sim.a.combo==2, "two grounded hits build combo 2 (control)");
+        sim.a.on_ground=0; sim.a.y=1.5f; sim.a.vy=-3.f; sim.a.attack_cd=0; sim.b.hurt_time=0;
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* the crit */
+        printf("rewards hybrid_crit: ra=%.3f combo=%d\n", ra, sim.a.combo);
+        REW_CHECK(ra>14.9f && ra<15.1f, "crit mid-chain pays no combo bonus");
+        REW_CHECK(sim.a.combo==2, "crit leaves combo count unchanged");
+        while(sim.a.attack_cd>0 || sim.b.hurt_time>0){
+            rw_idle(aa,0); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+        }
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* grounded hit resumes chain */
+        printf("rewards hybrid_resume: ra=%.3f combo=%d b_hp=%.1f\n", ra, sim.a.combo, sim.b.health);
+        REW_CHECK(sim.a.combo==3, "grounded hit after crit resumes combo chain");
+        REW_CHECK(ra>12.9f && ra<13.1f, "resumed grounded hit pays combo level 3");
     }
 #undef REW_CHECK
 

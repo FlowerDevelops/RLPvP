@@ -151,10 +151,14 @@ static void disengage_reward(Fighter *f, float dealt, float taken, float dist, f
 }
 
 /* Combo bookkeeping for one fighter after attacks resolve: consecutive
- * untouched hits within the window build a chain paying per level beyond
- * the first (capped); taking damage breaks the chain. */
-static void combo_reward(Fighter *f, float dealt, float taken, float *rew){
-    if(dealt>0.f && taken<=0.f){
+ * grounded (non-crit) untouched hits within the window build a chain paying
+ * per level beyond the first (capped); taking damage breaks the chain.
+ * Crits neither build nor refresh the combo (timer just decays) -- combo is
+ * sustained grounded pressure, crits are a separate payoff, so neither
+ * strategy dominates the other. */
+static void combo_reward(Fighter *f, float dealt, float taken, int crit, float *rew){
+    if(taken>0.f){ f->combo=0; f->combo_timer=0; return; }
+    if(dealt>0.f && !crit){
         f->combo = (f->combo_timer>0) ? f->combo+1 : 1;
         f->combo_timer = REW_COMBO_WINDOW_TICKS;
         if(f->combo>1){
@@ -162,9 +166,9 @@ static void combo_reward(Fighter *f, float dealt, float taken, float *rew){
             if(lvl>REW_COMBO_MAX_LEVEL) lvl=REW_COMBO_MAX_LEVEL;
             *rew += REW_COMBO_BONUS_PER_LEVEL * (float)lvl;
         }
-    } else if(taken>0.f){
-        f->combo=0; f->combo_timer=0;
-    } else if(f->combo_timer>0){
+        return;
+    }
+    if(f->combo_timer>0){
         if(--f->combo_timer<=0){ f->combo_timer=0; f->combo=0; }
     }
 }
@@ -330,9 +334,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Hit-and-disengage: leave opponent range untouched shortly after a hit. */
     disengage_reward(&s->a, dmg_a, dmg_b, dist_now, &ra);
     disengage_reward(&s->b, dmg_b, dmg_a, dist_now, &rb);
-    /* Combo chains: consecutive untouched hits pay escalating bonuses. */
-    combo_reward(&s->a, dmg_a, dmg_b, &ra);
-    combo_reward(&s->b, dmg_b, dmg_a, &rb);
+    /* Combo chains: consecutive grounded untouched hits pay escalating bonuses. */
+    combo_reward(&s->a, dmg_a, dmg_b, crit_a, &ra);
+    combo_reward(&s->b, dmg_b, dmg_a, crit_b, &rb);
 
     {
         float new_dist = dist_now;

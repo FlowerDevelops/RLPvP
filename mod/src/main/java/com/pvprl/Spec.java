@@ -72,8 +72,8 @@ public final class Spec {
     public static final float REW_LOSE = -5.0f;
     public static final float REW_TIME_PENALTY = -0.001f;
     public static final float REW_HIT_BONUS = 1.0f;          // per landed hit, on top of per-damage
-    public static final float REW_CRIT_BONUS = 3.0f;         // per crit landed (falling hit), on top of scaled damage
-    public static final float REW_JUMP_ATTACK_BONUS = 0.5f;  // jump takeoff in striking range facing opponent (crit setup)
+    public static final float REW_CRIT_BONUS = 1.0f;         // per crit landed (falling hit), on top of scaled damage
+    public static final float REW_JUMP_ATTACK_BONUS = 0.25f; // jump takeoff in striking range facing opponent (crit setup)
     public static final float REW_JUMP_RANGE_MARGIN = 1.0f;
     public static final float REW_WHiff_PENALTY = 0.25f;     // swing consumed cooldown but dealt no damage
     public static final float REW_EARLY_PRESS_PENALTY = 0.05f; // attack pressed while on cooldown (wasted)
@@ -86,7 +86,7 @@ public final class Spec {
     public static final float REW_DODGE_BONUS = 2.0f;        // opponent swung and missed at near-striking range after your recent hit
     public static final float REW_PATIENT_HIT_BONUS = 1.0f;  // landed hit with no early presses during preceding cooldown
     public static final float REW_WAIT_READY_BONUS = 0.02f;  // per tick waiting on cooldown in range facing opponent, not pressing
-    public static final float REW_COMBO_BONUS_PER_LEVEL = 0.5f; // consecutive untouched hits within the combo window
+    public static final float REW_COMBO_BONUS_PER_LEVEL = 1.0f; // consecutive grounded untouched hits within the combo window (crits excluded)
     public static final int REW_COMBO_WINDOW_TICKS = 30;
     public static final int REW_COMBO_MAX_LEVEL = 5;
     public static final float REW_DODGE_RANGE_MARGIN = 1.0f;

@@ -73,11 +73,11 @@
 /* Landing a crit: a hit while falling (airborne, vy < 0) and not sprinting,
  * like vanilla crits (sprinting blocks crits). On top of the multiplied
  * damage reward, so jump-attacks pay to time. */
-#define REW_CRIT_BONUS 3.0f
+#define REW_CRIT_BONUS 1.0f
 /* Jumping off while in striking range facing the opponent: crit setup. The
  * policy cannot observe vy (rising vs falling is aliased), so reward the
  * takeoff itself -- credit lands exactly on the jump action. */
-#define REW_JUMP_ATTACK_BONUS 0.5f
+#define REW_JUMP_ATTACK_BONUS 0.25f
 #define REW_JUMP_RANGE_MARGIN 1.0f
 /* Whiffed swing (cooldown consumed, no damage): aim/spacing discipline. */
 #define REW_WHiff_PENALTY 0.25f
@@ -90,9 +90,11 @@
 /* Waiting ready: per tick spent on cooldown in striking range facing the
  * opponent without pressing attack (hold spacing until the hit is due). */
 #define REW_WAIT_READY_BONUS 0.02f
-/* Combo: consecutive landed hits within REW_COMBO_WINDOW_TICKS without
- * taking damage; each level beyond the first pays per-level (capped). */
-#define REW_COMBO_BONUS_PER_LEVEL 0.5f
+/* Combo: consecutive grounded (non-crit) landed hits within
+ * REW_COMBO_WINDOW_TICKS without taking damage; each level beyond the first
+ * pays per-level (capped). Crits neither build nor refresh the combo --
+ * combo is sustained grounded pressure, crits are a separate payoff. */
+#define REW_COMBO_BONUS_PER_LEVEL 1.0f
 #define REW_COMBO_WINDOW_TICKS 30
 #define REW_COMBO_MAX_LEVEL 5
 /* Aim jitter: penalize yaw-step changes scaled by REW_TURN_JITTER_SCALE
