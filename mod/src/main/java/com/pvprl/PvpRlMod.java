@@ -37,10 +37,6 @@ public final class PvpRlMod implements ModInitializer {
 
     private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("pvprl")
-                .requires(src -> {
-                    MinecraftServer server = src.getServer();
-                    return server == null || server.isSingleplayer() || Commands.LEVEL_GAMEMASTERS.check(src.permissions());
-                })
                 .then(Commands.literal("start")
                         .executes(ctx -> start(ctx.getSource(), "self"))
                         .then(Commands.argument("mode", StringArgumentType.word())
