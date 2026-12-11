@@ -12,7 +12,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 public final class PvpSession {
-    public enum OpponentMode { SELF_PLAY, SCRIPTED, BRIDGE, PLAYER_BOT }
+    public enum OpponentMode { SELF_PLAY, SCRIPTED, BRIDGE }
 
     private final MinecraftServer server;
     private final ServerLevel level;
@@ -24,7 +24,6 @@ public final class PvpSession {
     private OpponentMode mode = OpponentMode.SELF_PLAY;
     private MlpPolicy policy; // for in-mod inference
     private TrainerBridge bridge; // optional (stdin/stdout)
-    private TcpTrainerBridge tcpBridge; // optional (TCP to trainer serve)
 
     private boolean running = false;
     private int matchTicks = 0;
@@ -56,15 +55,9 @@ public final class PvpSession {
 
     public void setBridge(TrainerBridge bridge) { this.bridge = bridge; }
     public TrainerBridge bridge() { return bridge; }
-    public void setTcpBridge(TcpTrainerBridge b) { this.tcpBridge = b; }
-    public TcpTrainerBridge tcpBridge() { return tcpBridge; }
 
     public void start(ServerPlayer caller) {
-        if (mode == OpponentMode.PLAYER_BOT) {
-            spawnBotOnly();
-        } else {
-            spawnFighters();
-        }
+        spawnFighters();
         running = true;
         matchTicks = 0;
         prevDist = distanceAB();
@@ -77,11 +70,6 @@ public final class PvpSession {
             try { bridge.save(); } catch (IOException ignored) {}
             bridge.close();
             bridge = null;
-        }
-        if (tcpBridge != null) {
-            try { tcpBridge.save(); } catch (IOException ignored) {}
-            tcpBridge.close();
-            tcpBridge = null;
         }
         despawnFighters();
         broadcast("Stopped PvP RL session (" + reason + ").");
@@ -125,7 +113,6 @@ public final class PvpSession {
 
     public void tick() {
         if (!running) return;
-        if (mode == OpponentMode.PLAYER_BOT) { tickPlayerBot(); return; }
         if (!a.isAlive() || !b.isAlive()) {
             endMatch();
             spawnFighters();
@@ -140,8 +127,6 @@ public final class PvpSession {
         try {
             if ((mode == OpponentMode.BRIDGE) && bridge != null) {
                 actA = bridge.act(obsA, true);
-            } else if ((mode == OpponentMode.BRIDGE) && tcpBridge != null) {
-                actA = tcpBridge.act(obsA, true);
             } else if (policy != null) {
                 actA = policy.actGreedy(obsA);
             } else {
@@ -205,107 +190,19 @@ public final class PvpSession {
             else if (hpBAfter > hpAAfter) rewardA += Spec.REW_LOSE * 0.25f;
         }
 
-        // Online training step (local bridge or TCP serve)
+        // Online training step (local bridge)
         try {
             if (bridge != null) bridge.step(obsA, actA, rewardA, done);
-            else if (tcpBridge != null) tcpBridge.step(obsA, actA, rewardA, done);
         } catch (Exception e) {
             broadcast("Bridge error: " + e.getMessage());
             try { if (bridge != null) bridge.close(); } catch (Exception ignored) {}
-            try { if (tcpBridge != null) tcpBridge.close(); } catch (Exception ignored) {}
-            bridge = null; tcpBridge = null;
+            bridge = null;
         }
 
         if (done) {
             endMatch();
             spawnFighters();
         }
-    }
-
-    private void tickPlayerBot() {
-        // Bot (A) fights nearest real player. This provides "learn from players" data.
-        if (!a.isAlive()) { spawnBotOnly(); return; }
-        ServerPlayer target = nearestPlayer();
-        if (target == null) {
-            // idle
-            return;
-        }
-        // Represent player as opponent agent shell for observation/reward.
-        b.setMob(target);
-        float[] obsA = a.observe(level, b, arena);
-        Action actA;
-        try {
-            if (tcpBridge != null) actA = tcpBridge.act(obsA, true);
-            else if (bridge != null) actA = bridge.act(obsA, true);
-            else if (policy != null) actA = policy.actGreedy(obsA);
-            else actA = ScriptedPolicy.act(obsA, matchTicks);
-        } catch (Exception e) { actA = ScriptedPolicy.act(obsA, matchTicks); }
-
-        float hpABefore = a.mob().getHealth();
-        float hpBBefore = target.getHealth();
-        float distBefore = distanceAB();
-        a.applyAction(actA, level, b, arena);
-
-        float hpAAfter = a.isAlive() ? a.mob().getHealth() : 0f;
-        float hpBAfter = target.isAlive() ? target.getHealth() : 0f;
-        float dmgDealtA = Math.max(0f, hpBBefore - hpBAfter);
-        float dmgDealtB = Math.max(0f, hpABefore - hpAAfter);
-        float rewardA = dmgDealtA * Spec.REW_DAMAGE_DEALT + dmgDealtB * Spec.REW_DAMAGE_TAKEN + Spec.REW_TIME_PENALTY;
-        float distAfter = distanceAB();
-        float delta = distBefore - distAfter;
-        rewardA += clamp(delta, -0.2f, 0.2f) * 0.02f;
-        // facing
-        double dx = target.getX() - a.mob().getX(); double dz = target.getZ() - a.mob().getZ(); double d=Math.sqrt(dx*dx+dz*dz);
-        if (d>1e-5) { double yaw=Math.toRadians(a.mob().getYRot()); rewardA += (float)(((dx/d)*Math.sin(yaw) + (dz/d)*Math.cos(yaw)) * 0.01f); }
-        lastRewardA = rewardA;
-        matchTicks++;
-
-        boolean done = !a.isAlive() || !target.isAlive() || matchTicks >= (int) Spec.MAX_TICKS;
-        if (done) {
-            if (!target.isAlive() && a.isAlive()) rewardA += Spec.REW_WIN;
-            else if (!a.isAlive() && target.isAlive()) rewardA += Spec.REW_LOSE;
-            else if (hpAAfter > hpBAfter) rewardA += Spec.REW_WIN * 0.25f;
-            else if (hpBAfter > hpAAfter) rewardA += Spec.REW_LOSE * 0.25f;
-        }
-
-        try {
-            if (tcpBridge != null) tcpBridge.step(obsA, actA, rewardA, done);
-            else if (bridge != null) bridge.step(obsA, actA, rewardA, done);
-        } catch (Exception e) {
-            broadcast("Training server error: " + e.getMessage());
-            try { if (tcpBridge != null) tcpBridge.close(); } catch (Exception ignored) {}
-            try { if (bridge != null) bridge.close(); } catch (Exception ignored) {}
-            tcpBridge = null; bridge = null;
-        }
-
-        if (done) {
-            endMatch();
-            spawnBotOnly();
-            // respawn player target health for next round if dead (local training convenience)
-            if (!target.isAlive()) {
-                // do not force respawn; player can respawn naturally
-            }
-        }
-    }
-
-    private ServerPlayer nearestPlayer() {
-        ServerPlayer best = null;
-        double bestD = Double.MAX_VALUE;
-        for (ServerPlayer p : level.players()) {
-            if (p.isSpectator() || !p.isAlive()) continue;
-            double d = p.distanceToSqr(arena.centerX(), arena.centerY(), arena.centerZ());
-            if (d < bestD) { bestD = d; best = p; }
-        }
-        return best;
-    }
-
-    public void spawnBotOnly() {
-        if (a.mob() != null) a.mob().discard();
-        Mob ma = ArenaManager.spawnFighter(level, arena, 0.0, 0.0, 0f, "RL-BOT");
-        a.setMob(ma);
-        b.setMob(null);
-        matchTicks = 0;
-        prevDist = 0f;
     }
 
     private void endMatch() {

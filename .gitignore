@@ -10,17 +10,6 @@
 /checkpoints/
 *.csv
 
-# Server jars (downloaded at runtime from official APIs)
-/server/*.jar
-/server/paper-*/
-/server/logs/
-/server/world/
-/server/world_nether/
-/server/world_the_end/
-/server/plugins/
-/server/cache/
-/server/libraries/
-/server/versions/
 
 # IDE / OS
 .idea/

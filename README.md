@@ -120,24 +120,19 @@ Jar: `mod/build/libs/pvprl-0.1.0.jar`
   --out ./run1
 ```
 
-## Train against itself + play against it (recommended, multithreaded)
+## Train multithreaded against itself
 
-This starts **multithreaded self-play training** and also opens a TCP port so players can 1v1 the bot in Minecraft and the bot learns from those fights at the same time:
+This runs **multithreaded self-play PPO training only** (CPU, no networking, no human opponent):
 
 ```bash
-./trainer/build/pvprl_trainer serve \
+./trainer/build/pvprl_trainer train-mt \
   --checkpoint ./run1/actor_latest.bin \
   --save ./run1/actor_latest.bin \
-  --port 17777 \
-  --threads 4   # 0 = auto (CPU count)
+  --out ./run1 \
+  --threads 0   # 0 = auto (CPU count); or set e.g. 4
 ```
 
-Then in Minecraft (your own single-player/LAN/local world with the mod):
-```text
-/pvprl start player
-/pvprl connect 127.0.0.1 17777
-```
-The spawned bot fights the nearest player; observations/actions/rewards are sent to the trainer (`STEP`) for online PPO updates, while the trainer also keeps self-playing in background threads.
+Stop with `Ctrl+C` (checkpoints are saved on exit, and periodically while running).
 
 Outputs:
 - `run1/actor_latest.bin` (policy checkpoint used by mod)
@@ -164,15 +159,14 @@ Evaluate a checkpoint vs scripted baseline:
 3. Copy your trained checkpoint to:
    - `<gameDir>/pvprl/checkpoints/actor_latest.bin`
    (or use `/pvprl load <path>` after starting)
-4. Start a single-player world (or your own local server) and run:
-
-```
-/pvprl start self
-```
+4. Start a single-player world (or your own local server), then in chat run `/pvprl start self`.
+   This builds the arena near you and spawns two AI fighters (`RL-A` / `RL-B`) that fight each other continuously.
+   Walk over to watch them. The model is auto-loaded from `<gameDir>/pvprl/checkpoints/actor_latest.bin` if present
+   (otherwise the session falls back to the scripted policy; run `/pvprl load pvprl/checkpoints/actor_latest.bin` after starting to load a specific checkpoint).
+   Use `/pvprl stats` to check win rate / match length / damage, and `/pvprl stop` to end the session and despawn the fighters.
 
 ### Commands
-- `/pvprl start [self|scripted|bridge|player]` — build arena and start
-- `/pvprl connect <host> <port>` — connect to `pvprl_trainer serve` (used by `player` mode for live learning)
+- `/pvprl start [self|scripted|bridge]` — build arena near you and start two AI fighters fighting each other
 - `/pvprl stop` — stop session and save bridge state (if used)
 - `/pvprl stats` — show win rate, avg match length, avg damage, mode, checkpoint
 - `/pvprl reset` — reset stats counters
@@ -181,8 +175,7 @@ Evaluate a checkpoint vs scripted baseline:
 ### Modes
 - `self`: both fighters use the loaded checkpoint (in-Java MLP inference). Good for watching learned behavior.
 - `scripted`: baseline scripted opponent.
-- `bridge`: mod spawns local C trainer (`pvprl_trainer bridge --online-train`) for action selection + online updates.
-- `player`: spawns one RL bot to fight the nearest real player and (when connected) streams training data to `pvprl_trainer serve`. This is the "play against it while it trains" mode.
+- `bridge`: mod spawns local C trainer (`pvprl_trainer bridge --online-train`) for action selection + online updates from the bot-vs-bot fights.
 
 ## Bridge protocol (mod <-> C trainer)
 
@@ -239,7 +232,7 @@ shared/
 trainer/
   CMakeLists.txt
   src/
-    main.c net.c/h ppo.c/h sim.c/h pool.c/h metrics.c/h bridge.c/h util.h
+    main.c net.c/h ppo.c/h sim.c/h pool.c/h metrics.c/h bridge.c/h train_mt.c util.h
 mod/
   build.gradle gradle.properties settings.gradle
   src/main/java/com/pvprl/

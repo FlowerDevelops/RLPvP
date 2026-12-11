@@ -10,9 +10,6 @@
   "entrypoints": {
     "main": [
       "com.pvprl.PvpRlMod"
-    ],
-    "client": [
-      "com.pvprl.PvpRlClientMod"
     ]
   },
   "depends": {

@@ -12,7 +12,7 @@ add_executable(pvprl_trainer
   src/pool.c
   src/metrics.c
   src/bridge.c
-  src/serve.c
+  src/train_mt.c
 )
 target_include_directories(pvprl_trainer PRIVATE src ../shared)
 find_package(Threads REQUIRED)

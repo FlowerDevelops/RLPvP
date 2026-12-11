@@ -144,7 +144,7 @@ static void usage(const char *prog){
         "  %s train [--steps N] [--rollout N] [--eval-every N] [--save-every N] [--snapshot-every N] [--out DIR] [--resume PATH] [--latest-prob F] [--scripted-prob F]\n"
         "  %s eval  --actor PATH [--episodes N] [--scripted]\n"
         "  %s bridge --checkpoint PATH [--save PATH] [--online-train]\n"
-        "  %s serve  --checkpoint PATH [--save PATH] [--port 17777] [--threads 4]  (multithreaded self-play + TCP bridge for players)\n"
+        "  %s train-mt [--checkpoint PATH] [--save PATH] [--out DIR] [--threads N]  (multithreaded self-play, no networking)\n"
         "  %s selftest\n",
         prog,prog,prog,prog,prog);
 }
@@ -346,12 +346,12 @@ static int cmd_bridge(int argc, char **argv){
     return run_bridge(ckpt?ckpt:save, save, online);
 }
 
-static int cmd_serve(int argc, char **argv){
-    const char *ckpt="./run1/actor_latest.bin"; const char *save=NULL; int port=17777; int threads=0;
+static int cmd_train_mt(int argc, char **argv){
+    const char *ckpt="./run1/actor_latest.bin"; const char *save=NULL; const char *out="./run1"; int threads=0;
     for(int i=2;i<argc;i++){
         if(strcmp(argv[i],"--checkpoint")==0 && i+1<argc) ckpt=argv[++i];
         else if(strcmp(argv[i],"--save")==0 && i+1<argc) save=argv[++i];
-        else if(strcmp(argv[i],"--port")==0 && i+1<argc) port=atoi(argv[++i]);
+        else if(strcmp(argv[i],"--out")==0 && i+1<argc) out=argv[++i];
         else if(strcmp(argv[i],"--threads")==0 && i+1<argc) threads=atoi(argv[++i]);
         else { fprintf(stderr,"unknown arg: %s\n", argv[i]); return 2; }
     }
@@ -363,7 +363,7 @@ static int cmd_serve(int argc, char **argv){
         threads = (n > 0) ? (int)n : 4;
 #endif
     }
-    return run_serve(ckpt, save?save:ckpt, port, threads);
+    return run_train_mt(ckpt, save?save:ckpt, out, threads);
 }
 
 int main(int argc, char **argv){
@@ -371,7 +371,7 @@ int main(int argc, char **argv){
     if(strcmp(argv[1],"train")==0) return cmd_train(argc,argv);
     if(strcmp(argv[1],"eval")==0) return cmd_eval(argc,argv);
     if(strcmp(argv[1],"bridge")==0) return cmd_bridge(argc,argv);
-    if(strcmp(argv[1],"serve")==0) return cmd_serve(argc,argv);
+    if(strcmp(argv[1],"train-mt")==0) return cmd_train_mt(argc,argv);
     if(strcmp(argv[1],"selftest")==0) return cmd_selftest();
     usage(argv[0]); return 2;
 }
