@@ -62,7 +62,8 @@ public final class Spec {
     public static final float KNOCKBACK_BPS = 4.0f; // sim: KNOCKBACK(0.4) * 10
 
     // Attack cone (must match trainer): attacker facing dot needed to hit
-    public static final float ATTACK_MIN_FACING_DOT = 0.70f;
+    public static final float ATTACK_MIN_FACING_DOT = 0.90f;
+    public static final float PRECISE_HIT_DOT = 0.94f;
     public static final float ATTACK_CRIT_MULT = 1.5f; // falling-hit (vanilla crit) damage multiplier
 
     // Rewards (must match trainer)
@@ -72,6 +73,7 @@ public final class Spec {
     public static final float REW_LOSE = -5.0f;
     public static final float REW_TIME_PENALTY = -0.001f;
     public static final float REW_HIT_BONUS = 1.0f;          // per landed hit, on top of per-damage
+    public static final float REW_PRECISE_HIT_BONUS = 0.5f;  // landed at facing dot >= PRECISE_HIT_DOT
     public static final float REW_CRIT_BONUS = 1.0f;         // per crit landed (falling hit), on top of scaled damage
     public static final float REW_JUMP_ATTACK_BONUS = 0.25f; // jump takeoff in striking range facing opponent (crit setup)
     public static final float REW_JUMP_RANGE_MARGIN = 1.0f;

@@ -245,7 +245,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards safe_hit: ra=%.3f rb=%.3f (a_post_hit=%d)\n", ra,rb,sim.a.post_hit_ticks);
-        REW_CHECK(ra>9.9f && ra<10.1f, "safe hit (hit+out-of-reach bonuses)");
+        REW_CHECK(ra>10.4f && ra<10.6f, "safe hit (hit+out-of-reach bonuses)");
         REW_CHECK(rb<-5.9f && rb>-6.1f, "safe hit victim pays damage taken only");
         REW_CHECK(sim.a.post_hit_ticks==REW_DISENGAGE_WINDOW_TICKS, "disengage window opens after untouched hit");
 
@@ -256,8 +256,8 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,1);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards trade_hit: ra=%.3f rb=%.3f\n", ra,rb);
-        REW_CHECK(ra>0.9f && ra<1.1f, "trade hit gets no safe-hit bonus (a)");
-        REW_CHECK(rb>0.9f && rb<1.1f, "trade hit gets no safe-hit bonus (b)");
+        REW_CHECK(ra>1.4f && ra<1.6f, "trade hit gets no safe-hit bonus (a)");
+        REW_CHECK(rb>1.4f && rb<1.6f, "trade hit gets no safe-hit bonus (b)");
 
         /* 6c. dodge: A lands a hit first (opens the post-hit window), then B
          * swings and misses (facing away) at striking range while A evades.
@@ -318,7 +318,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards flawless_win: ra=%.3f rb=%.3f done=%d winner=%d\n", ra,rb,sim.done,sim.winner);
         REW_CHECK(sim.done && sim.winner==1, "kill win ends episode with winner=a");
-        REW_CHECK(ra>19.9f && ra<20.1f, "flawless healthy kill win pays win+health+flawless bonuses");
+        REW_CHECK(ra>20.4f && ra<20.6f, "flawless healthy kill win pays win+health+flawless bonuses");
         REW_CHECK(rb<-10.9f && rb>-11.1f, "loser pays damage taken + lose only");
 
         /* 6h. damaged kill win: A at 8hp having taken damage -> no flawless bonus,
@@ -329,7 +329,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards damaged_win: ra=%.3f rb=%.3f\n", ra,rb);
-        REW_CHECK(ra>15.7f && ra<15.9f, "damaged win: no flawless bonus, health bonus scaled by remaining hp");
+        REW_CHECK(ra>16.2f && ra<16.4f, "damaged win: no flawless bonus, health bonus scaled by remaining hp");
 
         /* 6i. timeout decision unchanged: higher hp wins quarter reward, no kill bonuses.
          * Expect A ~= 1.25 - 0.001 + 0.01 = 1.26 */
@@ -350,7 +350,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards crit_fall: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
-        REW_CHECK(ra>13.9f && ra<14.1f, "falling hit pays crit damage + crit bonus");
+        REW_CHECK(ra>14.4f && ra<14.6f, "falling hit pays crit damage + crit bonus");
         REW_CHECK(sim.b.health==11.0f, "crit deals 1.5x damage (9)");
 
         /* 6k. rising control: A hits B while airborne but rising (vy>0) -> no crit.
@@ -361,7 +361,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards rising_no_crit: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
-        REW_CHECK(ra>9.9f && ra<10.1f, "rising hit gets no crit bonus");
+        REW_CHECK(ra>10.4f && ra<10.6f, "rising hit gets no crit bonus");
         REW_CHECK(sim.b.health==14.0f, "rising hit deals base damage (6)");
 
         /* 6l. pacifist no-farm: B swings every tick facing away at dist 2, A never
@@ -371,6 +371,7 @@ static int cmd_selftest(void){
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
         float pac_total=0.f;
         for(int k=0;k<20;k++){
+            sim.b.yaw_deg=90.f; /* keep B facing away (snap servo would otherwise turn it onto A) */
             rw_idle(aa,0); rw_idle(ab,1);
             sim_step(&sim,aa,ab,&ra,&rb);
             pac_total+=ra;
@@ -412,7 +413,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_paid: ra=%.3f timer=%d\n", ra, sim.a.jump_setup_timer);
-        REW_CHECK(ra>10.2f && ra<10.35f && sim.a.jump_setup_timer==0, "setup bonus paid on connecting hit");
+        REW_CHECK(ra>10.7f && ra<10.85f && sim.a.jump_setup_timer==0, "setup bonus paid on connecting hit");
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
@@ -446,7 +447,7 @@ static int cmd_selftest(void){
         printf("rewards sprint_no_crit: ra=%.3f rb=%.3f b_hp=%.1f sprint=%d\n", ra,rb,sim.b.health,sim.a.sprint_active);
         REW_CHECK(sim.a.sprint_active==1, "sprint forward engages sprint_active (control)");
         REW_CHECK(sim.b.health==14.0f, "sprinting falling hit deals base damage, no crit");
-        REW_CHECK(ra>9.9f && ra<10.1f, "sprinting hit gets no crit bonus");
+        REW_CHECK(ra>10.4f && ra<10.6f, "sprinting hit gets no crit bonus");
 
         /* 6r. sprinting jump takeoff pays no crit-setup bonus (must release
          * sprint for the falling hit to crit). A jumps forward sprinting at
@@ -478,6 +479,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb); /* hit 1 */
         for(int k=0;k<20 && sim.b.health>8.f;k++){
+            sim.b.yaw_deg=90.f;
             rw_idle(aa, sim.a.attack_cd>0 ? 0 : 1); rw_idle(ab,0);
             sim_step(&sim,aa,ab,&ra,&rb); ra_clean=ra;
         }
@@ -487,6 +489,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb); /* hit 1 */
         for(int k=0;k<20 && sim.b.health>8.f;k++){
+            sim.b.yaw_deg=90.f;
             rw_idle(aa,1); rw_idle(ab,0);
             sim_step(&sim,aa,ab,&ra,&rb); ra_spam=ra;
         }
@@ -502,6 +505,7 @@ static int cmd_selftest(void){
         float hit_ra[3] = {0.f,0.f,0.f};
         for(int h=0;h<3;h++){
             while(sim.a.attack_cd>0){
+                sim.b.yaw_deg=90.f; /* keep B facing away across the wait */
                 rw_idle(aa,0); rw_idle(ab,0);
                 sim_step(&sim,aa,ab,&ra,&rb);
             }
@@ -522,6 +526,7 @@ static int cmd_selftest(void){
          * Let B's hurt i-frames from hit 3 expire first (idle ticks, no presses). */
         sim.b.yaw_deg=90.f;
         while(sim.b.hurt_time>0){
+            sim.b.yaw_deg=90.f;
             rw_idle(aa,0); rw_idle(ab,0);
             sim_step(&sim,aa,ab,&ra,&rb);
         }
@@ -540,18 +545,19 @@ static int cmd_selftest(void){
             sim.a.on_ground=0; sim.a.y=1.5f; sim.a.vy=-3.f; sim.a.attack_cd=0; sim.b.hurt_time=0;
             rw_idle(aa,1); rw_idle(ab,0);
             sim_step(&sim,aa,ab,&ra,&rb);
-            if(c==1) REW_CHECK(ra>14.9f && ra<15.1f, "second crit pays no combo bonus");
+            if(c==1) REW_CHECK(ra>15.4f && ra<15.6f, "second crit pays no combo bonus");
         }
         printf("rewards crit_no_combo: combo=%d b_hp=%.1f\n", sim.a.combo, sim.b.health);
         REW_CHECK(sim.a.combo==0, "crits do not build combo");
         REW_CHECK(sim.b.health==12.0f, "two crits dealt 9 each (control)");
 
-        /* 6w. hybrid: grounded hits build the combo, a crit in between neither
-         * increments nor pays it, and the next grounded hit resumes the chain. */
+        /* 6w. hybrid: grounded hits build the combo, a crit in between breaks
+         * it outright, and the next grounded hit restarts at combo 1. */
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,30.f);
         for(int h=0;h<2;h++){ /* two grounded hits -> combo 2 */
             while(sim.a.attack_cd>0){
+                sim.b.yaw_deg=90.f; /* keep B facing away across the wait */
                 rw_idle(aa,0); rw_idle(ab,0);
                 sim_step(&sim,aa,ab,&ra,&rb);
             }
@@ -563,17 +569,18 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb); /* the crit */
         printf("rewards hybrid_crit: ra=%.3f combo=%d\n", ra, sim.a.combo);
-        REW_CHECK(ra>14.9f && ra<15.1f, "crit mid-chain pays no combo bonus");
-        REW_CHECK(sim.a.combo==2, "crit leaves combo count unchanged");
+        REW_CHECK(ra>15.4f && ra<15.6f, "crit mid-chain pays no combo bonus");
+        REW_CHECK(sim.a.combo==0, "crit breaks the combo chain");
         while(sim.a.attack_cd>0 || sim.b.hurt_time>0){
+            sim.b.yaw_deg=90.f;
             rw_idle(aa,0); rw_idle(ab,0);
             sim_step(&sim,aa,ab,&ra,&rb);
         }
         rw_idle(aa,1); rw_idle(ab,0);
-        sim_step(&sim,aa,ab,&ra,&rb); /* grounded hit resumes chain */
+        sim_step(&sim,aa,ab,&ra,&rb); /* grounded hit restarts chain at 1 */
         printf("rewards hybrid_resume: ra=%.3f combo=%d b_hp=%.1f\n", ra, sim.a.combo, sim.b.health);
-        REW_CHECK(sim.a.combo==3, "grounded hit after crit resumes combo chain");
-        REW_CHECK(ra>12.9f && ra<13.1f, "resumed grounded hit pays combo level 3");
+        REW_CHECK(sim.a.combo==1, "grounded hit after crit restarts combo at 1");
+        REW_CHECK(ra>11.4f && ra<11.6f, "post-crit grounded hit pays no combo bonus");
 
         /* 6x. range penalty + approach: idling at dist 6 bleeds -0.01/tick;
          * closing distance earns base approach shaping on top (never fades). */

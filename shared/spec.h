@@ -56,7 +56,8 @@
 #define ATTACK_RANGE 3.0f
 #define ATTACK_COOLDOWN_TICKS 10
 #define ATTACK_DAMAGE 6.0f
-#define ATTACK_MIN_FACING_DOT 0.70f /* attacker must face defender at least this much to hit (~45 deg cone) */
+#define ATTACK_MIN_FACING_DOT 0.90f /* attacker must face defender at least this much to hit (~26 deg cone, closer to crosshair-on-hitbox) */
+#define PRECISE_HIT_DOT 0.94f /* facing dot at/above which a landed hit counts as precise */
 #define ATTACK_CRIT_MULT 1.5f /* damage multiplier for a falling (crit) hit, mirrors vanilla crits */
 #define MAX_HEALTH 20.0f
 #define KNOCKBACK 0.4f
@@ -70,6 +71,8 @@
 #define REW_TIME_PENALTY (-0.001f)
 /* Landing a hit (per landed hit, on top of REW_DAMAGE_DEALT * damage). */
 #define REW_HIT_BONUS 1.0f
+/* Precise hit: landed with facing dot >= PRECISE_HIT_DOT (crosshair-grade aim). */
+#define REW_PRECISE_HIT_BONUS 0.5f
 /* Landing a crit: a hit while falling (airborne, vy < 0) and not sprinting,
  * like vanilla crits (sprinting blocks crits). On top of the multiplied
  * damage reward, so jump-attacks pay to time. */
@@ -100,8 +103,8 @@
 #define REW_WAIT_READY_BONUS 0.02f
 /* Combo: consecutive grounded (non-crit) landed hits within
  * REW_COMBO_WINDOW_TICKS without taking damage; each level beyond the first
- * pays per-level (capped). Crits neither build nor refresh the combo --
- * combo is sustained grounded pressure, crits are a separate payoff. */
+ * pays per-level (capped). Crits break the combo -- sustained grounded
+ * pressure is its own payoff path, crits a separate one. */
 #define REW_COMBO_BONUS_PER_LEVEL 1.0f
 #define REW_COMBO_WINDOW_TICKS 30
 #define REW_COMBO_MAX_LEVEL 5

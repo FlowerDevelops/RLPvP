@@ -32,6 +32,7 @@ typedef struct {
     int done;
     int winner; /* 0=none/draw, 1=a, 2=b */
     unsigned int seed;
+    unsigned int obs_seed; /* observation-noise rng (seeded deterministically in sim_reset) */
     float aim_dist_scale; /* faded over training */
 } Sim;
 

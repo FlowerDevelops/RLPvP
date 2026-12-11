@@ -24,6 +24,8 @@ static void reset_fighter(Fighter *f, float x, float z, float yaw){
 void sim_reset(Sim *s, unsigned int *seed, float aim_dist_scale){
     memset(s,0,sizeof(*s));
     s->seed = seed ? *seed : 1u;
+    s->obs_seed = s->seed ^ 0x9E3779B9u;
+    if(!s->obs_seed) s->obs_seed = 1u;
     s->aim_dist_scale = aim_dist_scale;
     float jx = (randf01(&s->seed)-0.5f)*1.0f;
     float jz = (randf01(&s->seed)-0.5f)*1.0f;
@@ -44,7 +46,6 @@ static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS
     if(t < 0) t = ACT_TURN_N/2;
     if(t >= ACT_TURN_N) t = ACT_TURN_N/2;
     float bin_step = k_turn_deg[t];
-    float cap = fabsf(bin_step);
     float step = bin_step;
     if(opp){
         /* Aim at predicted opponent position ~2 ticks ahead (mirrors client lead). */
@@ -59,9 +60,14 @@ static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS
             float rel_right = dx*rx0 + dz*rz0;
             float angle_deg = atan2f(rel_right, rel_fwd) * (180.0f/3.14159265f);
             if(fabsf(angle_deg) < 1.0f) step = 0.f;
-            else if(bin_step == 0.f) step = clampf(angle_deg, -k_turn_deg[ACT_TURN_N/2+1], k_turn_deg[ACT_TURN_N/2+1]); /* soft floor: smallest bin */
+            /* Aim servo: whenever the policy is not deliberately turning away,
+             * snap proportionally to the lead point up to the hardest bin --
+             * the chosen bin magnitude must not throttle cursor speed (that
+             * made in-game aim lag strafing targets badly). The policy turn
+             * head retains control of deliberate away-turns (full bin). */
+            else if(bin_step == 0.f) step = clampf(angle_deg, -TURN_DEG_PER_TICK, TURN_DEG_PER_TICK);
             else if((angle_deg > 0.f) == (bin_step > 0.f))
-                step = clampf(angle_deg, -cap, cap);
+                step = clampf(angle_deg, -TURN_DEG_PER_TICK, TURN_DEG_PER_TICK);
             else step = bin_step;
         }
     }
@@ -153,11 +159,12 @@ static void disengage_reward(Fighter *f, float dealt, float taken, float dist, f
 /* Combo bookkeeping for one fighter after attacks resolve: consecutive
  * grounded (non-crit) untouched hits within the window build a chain paying
  * per level beyond the first (capped); taking damage breaks the chain.
- * Crits neither build nor refresh the combo (timer just decays) -- combo is
- * sustained grounded pressure, crits are a separate payoff, so neither
- * strategy dominates the other. */
+ * Crits break the chain outright -- combo is sustained grounded pressure,
+ * and crit-spamming must forfeit it (opportunity cost up to +5/hit), so
+ * neither strategy dominates the other. */
 static void combo_reward(Fighter *f, float dealt, float taken, int crit, float *rew){
     if(taken>0.f){ f->combo=0; f->combo_timer=0; return; }
+    if(dealt>0.f && crit){ f->combo=0; f->combo_timer=0; return; } /* crits break the chain */
     if(dealt>0.f && !crit){
         f->combo = (f->combo_timer>0) ? f->combo+1 : 1;
         f->combo_timer = REW_COMBO_WINDOW_TICKS;
@@ -240,14 +247,31 @@ void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     out[O_WALL_LEFT] = 1.0f;
     out[O_WALL_RIGHT] = 1.0f;
     out[O_FACING_DOT] = clampf(facing_dot, -1.f, 1.f);
+
+    /* Observation noise: deployment obs come from interpolated remote
+     * entities (velocity/position spikes every tick), while clean sim obs
+     * let the policy overfit to exact values and flip turn decisions on
+     * noise it never saw in training. Small gaussian noise on the noisy
+     * channels trains robustness; seeded per-episode so runs stay
+     * deterministic for a given seed. */
+    {
+        Sim *ms = (Sim *)(void *)s;
+        out[O_REL_FWD]       = clampf(out[O_REL_FWD]       + randn(&ms->obs_seed)*0.02f, -1.f, 1.f);
+        out[O_REL_RIGHT]     = clampf(out[O_REL_RIGHT]     + randn(&ms->obs_seed)*0.02f, -1.f, 1.f);
+        out[O_REL_VEL_FWD]   = clampf(out[O_REL_VEL_FWD]   + randn(&ms->obs_seed)*0.12f, -1.f, 1.f);
+        out[O_REL_VEL_RIGHT] = clampf(out[O_REL_VEL_RIGHT] + randn(&ms->obs_seed)*0.12f, -1.f, 1.f);
+        out[O_DISTANCE]      = clampf(out[O_DISTANCE]      + randn(&ms->obs_seed)*0.008f, 0.f, 1.f);
+        out[O_FACING_DOT]    = clampf(out[O_FACING_DOT]    + randn(&ms->obs_seed)*0.03f, -1.f, 1.f);
+    }
 }
 
-static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dealt, int *swung, int *crit){
+static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dealt, int *swung, int *crit, int *precise){
     Fighter *self = (who==1)?&s->a:&s->b;
     Fighter *opp  = (who==1)?&s->b:&s->a;
     *dmg_dealt = 0.f;
     if(swung) *swung = 0;
     if(crit) *crit = 0;
+    if(precise) *precise = 0;
     if(act[ACT_ATTACK] != 1) return;
     if(self->attack_cd > 0) return;
     if(swung) *swung = 1; /* swing consumed the cooldown, hit or miss */
@@ -258,7 +282,7 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
     if(dist > ATTACK_RANGE || dist < 1e-5f) return;
     float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
     float dot = (dx/dist)*fx + (dz/dist)*fz;
-    if(dot < ATTACK_MIN_FACING_DOT) return; /* ~45 deg cone (curriculum): legit crosshair hits need precise aim; 0.85 was too strict to learn, 0.5/~60 deg was the old unrealistic cone */
+    if(dot < ATTACK_MIN_FACING_DOT) return; /* ~26 deg cone: closer to the client's crosshair-on-hitbox requirement than the old ~45 deg; the aim-assist execution makes this precision achievable */
     if(opp->hurt_time > 0) return;
     /* Crit: hit while falling (airborne, vy < 0) and NOT sprinting, mirroring
      * vanilla crit conditions -- the client gets these for free from real jump
@@ -274,6 +298,7 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
     opp->vz += (dz/dist) * KNOCKBACK * 10.0f;
     *dmg_dealt = dmg;
     if(crit) *crit = is_crit;
+    if(precise) *precise = (dot >= PRECISE_HIT_DOT) ? 1 : 0;
 }
 
 void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], float *rew_a, float *rew_b){
@@ -291,9 +316,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     int a_can_hit_b = can_hit_now(&s->a, &s->b, dist_now);
     int b_can_hit_a = can_hit_now(&s->b, &s->a, dist_now);
     float dmg_a=0.f, dmg_b=0.f;
-    int swung_a=0, swung_b=0, crit_a=0, crit_b=0;
-    try_attack(s, 1, act_a, &dmg_a, &swung_a, &crit_a);
-    try_attack(s, 2, act_b, &dmg_b, &swung_b, &crit_b);
+    int swung_a=0, swung_b=0, crit_a=0, crit_b=0, prec_a=0, prec_b=0;
+    try_attack(s, 1, act_a, &dmg_a, &swung_a, &crit_a, &prec_a);
+    try_attack(s, 2, act_b, &dmg_b, &swung_b, &crit_b, &prec_b);
     s->a.dmg_taken_total += dmg_b;
     s->b.dmg_taken_total += dmg_a;
 
@@ -314,6 +339,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Crits pay extra on top of their multiplied damage. */
     if(dmg_a>0.f && crit_a) ra += REW_CRIT_BONUS;
     if(dmg_b>0.f && crit_b) rb += REW_CRIT_BONUS;
+    /* Precise hits (crosshair-grade alignment) pay a small bonus. */
+    if(dmg_a>0.f && prec_a) ra += REW_PRECISE_HIT_BONUS;
+    if(dmg_b>0.f && prec_b) rb += REW_PRECISE_HIT_BONUS;
     /* Whiffed swings cost the attacker (aim + spacing discipline). */
     if(swung_a && dmg_a<=0.f) ra -= REW_WHiff_PENALTY;
     if(swung_b && dmg_b<=0.f) rb -= REW_WHiff_PENALTY;

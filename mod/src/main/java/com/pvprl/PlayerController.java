@@ -261,7 +261,6 @@ public final class PlayerController {
         // to the target, capped by the policy's chosen turn bin (3/9/18/36 deg):
         // full bins overshoot and oscillate (violent shaking) when nearly aligned.
         int t = Math.max(0, Math.min(Spec.TURN_BINS_DEG.length - 1, action.turn()));
-        double capDeg = Math.abs(Spec.TURN_BINS_DEG[t]);
         // Aim at the target's predicted position ~2 ticks ahead (input/network
         // latency), like a human leading a strafing opponent. Sim mirrors this.
         Vec3 tvRaw = target.getDeltaMovement().scale(20.0); // blocks/sec
@@ -271,6 +270,12 @@ public final class PlayerController {
             leadVy += (tvRaw.y - leadVy) * 0.35;
             leadVz += (tvRaw.z - leadVz) * 0.35;
         }
+        // Clamp the lead velocity: remote deltaMovement spikes on
+        // interpolation/knockback corrections and would jerk the aim point
+        // blocks away; real speeds are <= ~6 b/s horizontal.
+        leadVx = Math.max(-8.0, Math.min(8.0, leadVx));
+        leadVz = Math.max(-8.0, Math.min(8.0, leadVz));
+        leadVy = Math.max(-12.0, Math.min(12.0, leadVy));
         Vec3 tv = new Vec3(leadVx, leadVy, leadVz);
         double aimX = target.getX() + tv.x * 0.10;
         double aimY = target.getY() + tv.y * 0.10;
@@ -284,13 +289,17 @@ public final class PlayerController {
         double relFwd = dxT * fwdX + dzT * fwdZ;
         double relRight = dxT * rightX + dzT * rightZ;
         double yawStepDeg = 0.0;
+        double aimAngleDeg = 0.0;
         if (distH > 1e-4) {
             double angleDeg = Math.toDegrees(Math.atan2(relRight, relFwd)); // + = target to the right
+            aimAngleDeg = angleDeg;
             double binStep = Spec.TURN_BINS_DEG[t];
             if (Math.abs(angleDeg) < 1.0) yawStepDeg = 0.0;                    // precise deadzone
-            else if (binStep == 0.0) { double floor = Spec.TURN_BINS_DEG[Spec.ACT_TURN_CENTER + 1]; yawStepDeg = Math.max(-floor, Math.min(floor, angleDeg)); } // soft floor: smallest bin, stay centered
-            else if (Math.signum(angleDeg) == Math.signum(binStep))
-                yawStepDeg = Math.max(-capDeg, Math.min(capDeg, angleDeg));  // proportional, capped
+            // Aim servo (mirrors sim): whenever the policy is not deliberately
+            // turning away, snap proportionally to the lead point up to the
+            // hardest bin -- the chosen bin must not throttle cursor speed.
+            else if (binStep == 0.0 || Math.signum(angleDeg) == Math.signum(binStep))
+                yawStepDeg = Math.max(-Spec.TURN_DEG_PER_TICK, Math.min(Spec.TURN_DEG_PER_TICK, angleDeg));
             else yawStepDeg = binStep;                                        // policy wants to turn away: full bin
         }
         // Pitch servo toward target center (sim is yaw-only; legit crosshair
@@ -298,13 +307,17 @@ public final class PlayerController {
         double eyeDy = (aimY + target.getBbHeight() * 0.5) - (player.getY() + player.getEyeHeight());
         double desiredPitch = -Math.toDegrees(Math.atan2(eyeDy, Math.max(distH, 1e-4)));
         double pitchDiff = desiredPitch - player.getXRot();
-        double pitchStepDeg = Math.abs(pitchDiff) < 0.3 ? 0.0 : Math.max(-6.0, Math.min(6.0, pitchDiff));
+        double pitchStepDeg = Math.abs(pitchDiff) < 0.3 ? 0.0 : Math.max(-9.0, Math.min(9.0, pitchDiff));
         // Smooth the applied steps (EMA): greedy policy + noisy client obs
         // otherwise flips direction each tick -> visible mouse jitter. Kept
         // light (0.7/0.6): the sim applies steps directly, and heavy smoothing
         // made snap turns lag seconds behind strafing targets.
-        smoothYawStep += (yawStepDeg - smoothYawStep) * 0.7;
-        smoothPitchStep += (pitchStepDeg - smoothPitchStep) * 0.6;
+        // Adaptive smoothing: snap immediately when far off-target (the lag
+        // otherwise misses strafing targets), smooth only when nearly aligned.
+        double yawAlpha = Math.abs(aimAngleDeg) > 15.0 ? 1.0 : 0.7;
+        double pitchAlpha = Math.abs(pitchDiff) > 10.0 ? 1.0 : 0.6;
+        smoothYawStep += (yawStepDeg - smoothYawStep) * yawAlpha;
+        smoothPitchStep += (pitchStepDeg - smoothPitchStep) * pitchAlpha;
         double appliedYaw = Math.abs(smoothYawStep) < 0.05 ? 0.0 : smoothYawStep;
         double appliedPitch = Math.abs(smoothPitchStep) < 0.05 ? 0.0 : smoothPitchStep;
         if (appliedYaw != 0.0 || appliedPitch != 0.0) {

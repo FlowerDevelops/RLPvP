@@ -60,19 +60,19 @@ Looked up from Fabric's official pages:
 - `turn`: quantized mouse/aim yaw delta (9 bins): `-36°/tick`, `-18°`, `-9°`, `-3°`, none `0`, `+3°`, `+9°`, `+18°`, `+36°` — fine tracking through snap flicks (execution is proportional to the angle to target, capped by the chosen bin). Legacy 5-bin checkpoints auto-migrate on load in both the C trainer and the mod (each new turn row takes the nearest old row); fine-tune from them with `--resume` / `train-mt --checkpoint`, or train fresh.
 - `jump`: no / yes
 - `sprint`: no / yes
-- `attack`: no / yes (range **3.0**, cooldown **10 ticks**, damage **6.0**, ~60° facing cone)
+- `attack`: no / yes (range **3.0**, cooldown **10 ticks**, damage **6.0**, ~26° facing cone — closer to the client's crosshair-on-hitbox requirement; aim execution snaps proportionally to the predicted lead point whenever the policy isn't deliberately turning away)
 
 ### Rewards
 - `+1.0 * damage dealt`
 - `-1.0 * damage taken` (getting hit hurts, so not getting hit pays off directly)
-- `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward)
+- `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward), plus `+0.5` for a precise hit (`REW_PRECISE_HIT_BONUS`, landed at facing dot ≥ 0.94)
 - `+1.0` per crit (`REW_CRIT_BONUS`): a hit landed while falling (airborne, `vy < 0`) **and not sprinting** deals `1.5×` damage (9.0), mirroring vanilla crits (sprinting blocks crits, so sprint must be released for the falling hit) — jump-attacks pay to time, but no longer dominate grounded pressure
 - `+0.25` for a jump-attack setup (`REW_JUMP_ATTACK_BONUS`): jumping off while in striking range facing the opponent **arms** the bonus, paid only if a hit lands within 15 ticks (the feedforward obs cannot see `vy`, so credit attaches to the takeoff→hit sequence); takeoffs without the setup conditions cost `-0.2` (`REW_JUMP_WASTE_PENALTY`) — hopping in place without connecting earns nothing
 - `+3.0` for hitting while the opponent is out of reach (`REW_SAFE_HIT_BONUS`): the opponent could not hit back that tick because their attack is on cooldown, they are facing away outside the attack cone, or you are in hurt i-frames
 - `+2.0` for hit-and-disengage (`REW_DISENGAGE_BONUS`): land a hit, then leave the opponent's attack range within 12 ticks without taking damage (cancelled if you get hit first)
 - `+2.0` for dodging (`REW_DODGE_BONUS`): the opponent swings and misses at near-striking range (within `attack_range + 1.0`) while you are not in hurt i-frames and you had landed a hit recently; the range + recent-hit gates stop pacifist farming it without fighting
 - `+1.0` for a patient strike (`REW_PATIENT_HIT_BONUS`): a landed hit with no attack presses during the preceding cooldown, plus `+0.02`/tick for waiting ready — on cooldown, in striking range facing the opponent, not pressing (spacing discipline)
-- combo `+1.0` per level (`REW_COMBO_BONUS_PER_LEVEL`, capped at level 5): consecutive grounded untouched hits within 30 ticks escalate (up to +5/hit); taking a hit breaks the chain, and crits neither build nor refresh it — sustained grounded pressure is its own payoff path
+- combo `+1.0` per level (`REW_COMBO_BONUS_PER_LEVEL`, capped at level 5): consecutive grounded untouched hits within 30 ticks escalate (up to +5/hit); taking a hit **or landing a crit** breaks the chain — sustained grounded pressure is its own payoff path, crits are a separate one
 - `-0.5` per whiffed swing (`REW_WHiff_PENALTY`) and `-0.05` per attack pressed during cooldown (`REW_EARLY_PRESS_PENALTY`) — strike only when aligned and ready (hit spacing); the client also spaces pulses to the held weapon's real full-charge delay
 - aim-jitter penalty (up to `-0.06`/tick, scaled by this tick's yaw-step change) so steady tracking beats direction-flipping; precise-aim shaping is cubic in facing dot and paid only in striking range
 - `+5.0` win / `-5.0` loss, plus on a kill win up to `+2.0` scaled by the winner's remaining health and `+3.0` more for a flawless win (no damage taken all episode)
