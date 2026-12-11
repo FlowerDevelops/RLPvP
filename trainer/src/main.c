@@ -429,6 +429,29 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb); flip_ra=ra;
         printf("rewards jitter: steady=%.3f flip=%.3f\n", steady_ra, flip_ra);
         REW_CHECK(flip_ra < steady_ra - 0.015f, "yaw direction flip penalized vs steady turn");
+
+        /* 6q. sprint blocks crits (vanilla): same falling hit as 6j but sprinting
+         * forward -> base damage only. Expect safe hit ~= 9.02, B hp 14 (not 11) */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        sim.a.on_ground=0; sim.a.y=1.5f; sim.a.vy=-3.f;
+        rw_idle(aa,1); aa[ACT_MOVE]=2; aa[ACT_SPRINT]=1; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards sprint_no_crit: ra=%.3f rb=%.3f b_hp=%.1f sprint=%d\n", ra,rb,sim.b.health,sim.a.sprint_active);
+        REW_CHECK(sim.a.sprint_active==1, "sprint forward engages sprint_active (control)");
+        REW_CHECK(sim.b.health==14.0f, "sprinting falling hit deals base damage, no crit");
+        REW_CHECK(ra>8.9f && ra<9.1f, "sprinting hit gets no crit bonus");
+
+        /* 6r. sprinting jump takeoff pays no crit-setup bonus (must release
+         * sprint for the falling hit to crit). A jumps forward sprinting at
+         * dist 2 facing B: expect only facing shaping ~= 0.019 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        rw_idle(aa,0); aa[ACT_MOVE]=2; aa[ACT_SPRINT]=1; aa[ACT_JUMP]=1; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards sprint_jump_setup: ra=%.3f a_on_ground=%d sprint=%d\n", ra, sim.a.on_ground, sim.a.sprint_active);
+        REW_CHECK(sim.a.on_ground==0 && sim.a.sprint_active==1, "sprinting takeoff airborne (control)");
+        REW_CHECK(ra>-0.05f && ra<0.1f, "no jump-setup bonus while sprinting");
     }
 #undef REW_CHECK
 

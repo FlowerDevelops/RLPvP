@@ -66,7 +66,7 @@ Looked up from Fabric's official pages:
 - `+1.0 * damage dealt`
 - `-1.0 * damage taken` (getting hit hurts, so not getting hit pays off directly)
 - `+1.0` per landed hit (`REW_HIT_BONUS`, on top of the per-damage reward)
-- `+3.0` per crit (`REW_CRIT_BONUS`): a hit landed while falling (airborne, `vy < 0`) deals `1.5×` damage (9.0), mirroring vanilla crits — jump-attacks pay to time
+- `+3.0` per crit (`REW_CRIT_BONUS`): a hit landed while falling (airborne, `vy < 0`) **and not sprinting** deals `1.5×` damage (9.0), mirroring vanilla crits (sprinting blocks crits, so sprint must be released for the falling hit) — jump-attacks pay to time
 - `+0.5` for a jump-attack setup (`REW_JUMP_ATTACK_BONUS`): jumping off while in striking range facing the opponent (the feedforward obs cannot see `vy`, so the takeoff itself is rewarded — credit lands on the jump action)
 - `+2.0` for hitting while the opponent is out of reach (`REW_SAFE_HIT_BONUS`): the opponent could not hit back that tick because their attack is on cooldown, they are facing away outside the attack cone, or you are in hurt i-frames
 - `+1.0` for hit-and-disengage (`REW_DISENGAGE_BONUS`): land a hit, then leave the opponent's attack range within 12 ticks without taking damage (cancelled if you get hit first)

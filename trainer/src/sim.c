@@ -90,6 +90,7 @@ static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS
     float len = sqrtf(wish_x*wish_x + wish_z*wish_z);
     if(len>1e-5f){ wish_x/=len; wish_z/=len; }
     float max_spd = MAX_SPEED * ((act[ACT_SPRINT]==1 && eff_move==2) ? SPRINT_MULT : 1.0f);
+    f->sprint_active = (act[ACT_SPRINT]==1 && eff_move==2) ? 1 : 0;
     float target_vx = wish_x * max_spd;
     float target_vz = wish_z * max_spd;
     float dvx = target_vx - f->vx;
@@ -218,10 +219,12 @@ static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dea
     float dot = (dx/dist)*fx + (dz/dist)*fz;
     if(dot < ATTACK_MIN_FACING_DOT) return; /* ~45 deg cone (curriculum): legit crosshair hits need precise aim; 0.85 was too strict to learn, 0.5/~60 deg was the old unrealistic cone */
     if(opp->hurt_time > 0) return;
-    /* Crit: hit while falling (airborne, vy < 0), mirroring vanilla crits --
-     * the client gets these for free from real jump physics and crosshair
-     * attacks, so the sim pays the same way to keep the policy honest. */
-    int is_crit = (!self->on_ground && self->vy < 0.f) ? 1 : 0;
+    /* Crit: hit while falling (airborne, vy < 0) and NOT sprinting, mirroring
+     * vanilla crit conditions -- the client gets these for free from real jump
+     * physics and crosshair attacks, so the sim pays the same way. Sprinting
+     * blocks crits in vanilla; without this check the policy learns to
+     * sprint-jump-attack and then never crits in game. */
+    int is_crit = (!self->on_ground && self->vy < 0.f && !self->sprint_active) ? 1 : 0;
     float dmg = ATTACK_DAMAGE * (is_crit ? ATTACK_CRIT_MULT : 1.0f);
     opp->health -= dmg;
     if(opp->health < 0.f) opp->health = 0.f;
@@ -277,8 +280,8 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Crit setup: jumping off in striking range facing the opponent. The
      * feedforward obs cannot distinguish rising from falling (no vy), so
      * reward the takeoff itself -- credit lands exactly on the jump action. */
-    if(a_gnd_pre && !s->a.on_ground && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->a,&s->b)>0.5f) ra += REW_JUMP_ATTACK_BONUS;
-    if(b_gnd_pre && !s->b.on_ground && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->b,&s->a)>0.5f) rb += REW_JUMP_ATTACK_BONUS;
+    if(a_gnd_pre && !s->a.on_ground && !s->a.sprint_active && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->a,&s->b)>0.5f) ra += REW_JUMP_ATTACK_BONUS;
+    if(b_gnd_pre && !s->b.on_ground && !s->b.sprint_active && dist_now<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing_dot_to(&s->b,&s->a)>0.5f) rb += REW_JUMP_ATTACK_BONUS;
     /* Aim jitter: penalize yaw-step changes. Steady tracking costs ~0 while
      * rapid direction flips (jittery aim) cost per flip. */
     ra -= REW_TURN_JITTER_SCALE * clampf(fabsf(s->a.last_yaw_step - s->a.prev_yaw_step)/TURN_DEG_PER_TICK, 0.f, 1.f);

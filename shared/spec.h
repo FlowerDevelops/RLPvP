@@ -70,8 +70,9 @@
 #define REW_TIME_PENALTY (-0.001f)
 /* Landing a hit (per landed hit, on top of REW_DAMAGE_DEALT * damage). */
 #define REW_HIT_BONUS 1.0f
-/* Landing a crit: a hit while falling (airborne, vy < 0), like vanilla crits.
- * On top of the multiplied damage reward, so jump-attacks pay to time. */
+/* Landing a crit: a hit while falling (airborne, vy < 0) and not sprinting,
+ * like vanilla crits (sprinting blocks crits). On top of the multiplied
+ * damage reward, so jump-attacks pay to time. */
 #define REW_CRIT_BONUS 3.0f
 /* Jumping off while in striking range facing the opponent: crit setup. The
  * policy cannot observe vy (rising vs falling is aliased), so reward the
