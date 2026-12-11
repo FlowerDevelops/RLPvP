@@ -245,7 +245,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards safe_hit: ra=%.3f rb=%.3f (a_post_hit=%d)\n", ra,rb,sim.a.post_hit_ticks);
-        REW_CHECK(ra>8.9f && ra<9.1f, "safe hit (hit+out-of-reach bonuses)");
+        REW_CHECK(ra>9.9f && ra<10.1f, "safe hit (hit+out-of-reach bonuses)");
         REW_CHECK(rb<-5.9f && rb>-6.1f, "safe hit victim pays damage taken only");
         REW_CHECK(sim.a.post_hit_ticks==REW_DISENGAGE_WINDOW_TICKS, "disengage window opens after untouched hit");
 
@@ -269,7 +269,7 @@ static int cmd_selftest(void){
         rw_idle(aa,0); rw_idle(ab,1);
         sim_step(&sim,aa,ab,&ra,&rb); /* B whiffs, A evades */
         printf("rewards dodge: ra=%.3f rb=%.3f\n", ra,rb);
-        REW_CHECK(ra>0.9f && ra<1.1f, "dodge bonus for evading after landing a hit");
+        REW_CHECK(ra>1.9f && ra<2.1f, "dodge bonus for evading after landing a hit");
 
         /* 6d. dodge control: same whiff from far away must not pay (anti-farm).
          * Expect A ~= 0.01 */
@@ -318,7 +318,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards flawless_win: ra=%.3f rb=%.3f done=%d winner=%d\n", ra,rb,sim.done,sim.winner);
         REW_CHECK(sim.done && sim.winner==1, "kill win ends episode with winner=a");
-        REW_CHECK(ra>18.9f && ra<19.1f, "flawless healthy kill win pays win+health+flawless bonuses");
+        REW_CHECK(ra>19.9f && ra<20.1f, "flawless healthy kill win pays win+health+flawless bonuses");
         REW_CHECK(rb<-10.9f && rb>-11.1f, "loser pays damage taken + lose only");
 
         /* 6h. damaged kill win: A at 8hp having taken damage -> no flawless bonus,
@@ -329,7 +329,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards damaged_win: ra=%.3f rb=%.3f\n", ra,rb);
-        REW_CHECK(ra>14.7f && ra<14.9f, "damaged win: no flawless bonus, health bonus scaled by remaining hp");
+        REW_CHECK(ra>15.7f && ra<15.9f, "damaged win: no flawless bonus, health bonus scaled by remaining hp");
 
         /* 6i. timeout decision unchanged: higher hp wins quarter reward, no kill bonuses.
          * Expect A ~= 1.25 - 0.001 + 0.01 = 1.26 */
@@ -350,7 +350,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards crit_fall: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
-        REW_CHECK(ra>14.9f && ra<15.1f, "falling hit pays crit damage + crit bonus");
+        REW_CHECK(ra>15.9f && ra<16.1f, "falling hit pays crit damage + crit bonus");
         REW_CHECK(sim.b.health==11.0f, "crit deals 1.5x damage (9)");
 
         /* 6k. rising control: A hits B while airborne but rising (vy>0) -> no crit.
@@ -361,7 +361,7 @@ static int cmd_selftest(void){
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards rising_no_crit: ra=%.3f rb=%.3f b_hp=%.1f\n", ra,rb,sim.b.health);
-        REW_CHECK(ra>8.9f && ra<9.1f, "rising hit gets no crit bonus");
+        REW_CHECK(ra>9.9f && ra<10.1f, "rising hit gets no crit bonus");
         REW_CHECK(sim.b.health==14.0f, "rising hit deals base damage (6)");
 
         /* 6l. pacifist no-farm: B swings every tick facing away at dist 2, A never
@@ -440,7 +440,7 @@ static int cmd_selftest(void){
         printf("rewards sprint_no_crit: ra=%.3f rb=%.3f b_hp=%.1f sprint=%d\n", ra,rb,sim.b.health,sim.a.sprint_active);
         REW_CHECK(sim.a.sprint_active==1, "sprint forward engages sprint_active (control)");
         REW_CHECK(sim.b.health==14.0f, "sprinting falling hit deals base damage, no crit");
-        REW_CHECK(ra>8.9f && ra<9.1f, "sprinting hit gets no crit bonus");
+        REW_CHECK(ra>9.9f && ra<10.1f, "sprinting hit gets no crit bonus");
 
         /* 6r. sprinting jump takeoff pays no crit-setup bonus (must release
          * sprint for the falling hit to crit). A jumps forward sprinting at
@@ -452,6 +452,78 @@ static int cmd_selftest(void){
         printf("rewards sprint_jump_setup: ra=%.3f a_on_ground=%d sprint=%d\n", ra, sim.a.on_ground, sim.a.sprint_active);
         REW_CHECK(sim.a.on_ground==0 && sim.a.sprint_active==1, "sprinting takeoff airborne (control)");
         REW_CHECK(ra>-0.05f && ra<0.1f, "no jump-setup bonus while sprinting");
+
+        /* 6s. waiting ready: on cooldown in striking range facing B, not pressing.
+         * ra = +0.02 wait + 0.02 facing - 0.001 ~= 0.039 */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        sim.a.attack_cd=5;
+        rw_idle(aa,0); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards wait_ready: ra=%.3f rb=%.3f\n", ra,rb);
+        REW_CHECK(ra>0.03f && ra<0.05f, "waiting on cooldown in range facing opponent pays wait-ready bonus");
+
+        /* 6t. patient strike: second hit with NO early presses during the
+         * preceding cooldown vs spamming attack every tick. Identical hits
+         * (combo level, safe, facing all match) except the patient bonus. */
+        float ra_clean=0.f, ra_spam=0.f;
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* hit 1 */
+        for(int k=0;k<20 && sim.b.health>8.f;k++){
+            rw_idle(aa, sim.a.attack_cd>0 ? 0 : 1); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb); ra_clean=ra;
+        }
+        REW_CHECK(sim.b.health==8.f, "patient clean: second hit lands (control)");
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* hit 1 */
+        for(int k=0;k<20 && sim.b.health>8.f;k++){
+            rw_idle(aa,1); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb); ra_spam=ra;
+        }
+        REW_CHECK(sim.b.health==8.f, "patient spam: second hit lands (control)");
+        printf("rewards patient: clean=%.3f spam=%.3f diff=%.3f\n", ra_clean, ra_spam, ra_clean-ra_spam);
+        REW_CHECK(ra_clean-ra_spam>0.9f && ra_clean-ra_spam<1.1f, "patient hit bonus = clean minus spam second hit");
+
+        /* 6u. combo: three patient hits in a row escalate (+0.5, +1.0 combo);
+         * taking a hit breaks the chain (next hit back to combo level 1).
+         * Hit-to-hit differences isolate the combo term (all else equal). */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,30.f); rw_place(&sim.b, 2.f,0.f,90.f,30.f);
+        float hit_ra[3] = {0.f,0.f,0.f};
+        for(int h=0;h<3;h++){
+            while(sim.a.attack_cd>0){
+                rw_idle(aa,0); rw_idle(ab,0);
+                sim_step(&sim,aa,ab,&ra,&rb);
+            }
+            rw_idle(aa,1); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+            hit_ra[h]=ra;
+        }
+        printf("rewards combo: hit1=%.3f hit2=%.3f hit3=%.3f combo=%d\n", hit_ra[0],hit_ra[1],hit_ra[2],sim.a.combo);
+        REW_CHECK(sim.a.combo==3, "three untouched hits build combo of 3");
+        REW_CHECK(hit_ra[1]-hit_ra[0]>1.4f && hit_ra[1]-hit_ra[0]<1.6f, "second hit: patient + combo level 2");
+        REW_CHECK(hit_ra[2]-hit_ra[1]>0.4f && hit_ra[2]-hit_ra[1]<0.6f, "third hit: combo escalates by one level");
+        /* break: B (now facing A) hits A once */
+        sim.b.yaw_deg=-90.f; sim.b.attack_cd=0;
+        rw_idle(aa,0); rw_idle(ab,1);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        REW_CHECK(sim.a.combo==0, "taking a hit breaks the combo (control)");
+        /* next patient hit is combo level 1 again: exactly one combo level below hit3.
+         * Let B's hurt i-frames from hit 3 expire first (idle ticks, no presses). */
+        sim.b.yaw_deg=90.f;
+        while(sim.b.hurt_time>0){
+            rw_idle(aa,0); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+        }
+        rw_idle(aa,1); rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb);
+        printf("rewards combo_break: post_break_hit=%.3f combo=%d\n", ra, sim.a.combo);
+        REW_CHECK(sim.a.combo==1, "first hit after break restarts combo at 1");
+        REW_CHECK(hit_ra[2]-ra>0.9f && hit_ra[2]-ra<1.1f, "post-break hit loses exactly the combo level-3 bonus");
     }
 #undef REW_CHECK
 

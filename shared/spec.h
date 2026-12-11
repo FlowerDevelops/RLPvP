@@ -84,6 +84,17 @@
 /* Attack pressed while still on cooldown (wasted press): learn to strike
  * only when ready instead of spamming attacks. */
 #define REW_EARLY_PRESS_PENALTY 0.05f
+/* Patient strike: landed a hit without pressing attack at any point during
+ * the preceding cooldown (spacing discipline; first swing excluded). */
+#define REW_PATIENT_HIT_BONUS 1.0f
+/* Waiting ready: per tick spent on cooldown in striking range facing the
+ * opponent without pressing attack (hold spacing until the hit is due). */
+#define REW_WAIT_READY_BONUS 0.02f
+/* Combo: consecutive landed hits within REW_COMBO_WINDOW_TICKS without
+ * taking damage; each level beyond the first pays per-level (capped). */
+#define REW_COMBO_BONUS_PER_LEVEL 0.5f
+#define REW_COMBO_WINDOW_TICKS 30
+#define REW_COMBO_MAX_LEVEL 5
 /* Aim jitter: penalize yaw-step changes scaled by REW_TURN_JITTER_SCALE
  * (step change / max bin, clamped 0..1). Steady tracking costs ~0; rapid
  * direction flips (the jittery aim) cost per flip. */
@@ -91,16 +102,16 @@
 /* Hitting while out of the opponent's reach: bonus when a landed hit cannot
  * be returned that same tick (opponent attack on cooldown, opponent facing
  * away outside the attack cone, or attacker in hurt i-frames). */
-#define REW_SAFE_HIT_BONUS 2.0f
+#define REW_SAFE_HIT_BONUS 3.0f
 /* Hit-and-disengage: landed a hit, then moved out of opponent attack range
  * without taking damage within REW_DISENGAGE_WINDOW_TICKS ticks. */
-#define REW_DISENGAGE_BONUS 1.0f
+#define REW_DISENGAGE_BONUS 2.0f
 #define REW_DISENGAGE_WINDOW_TICKS 12
 /* Not getting hit: opponent swung and missed while at near-striking range
  * (<= ATTACK_RANGE + REW_DODGE_RANGE_MARGIN), the defender was not in hurt
  * i-frames, and the defender had landed a hit recently (post-hit window).
  * The range + recent-hit gates stop pacifist farming it without fighting. */
-#define REW_DODGE_BONUS 1.0f
+#define REW_DODGE_BONUS 2.0f
 #define REW_DODGE_RANGE_MARGIN 1.0f
 /* Winning: on a kill win, up to this much extra scaled by the winner's
  * remaining health fraction, plus a flat bonus for a flawless win (no damage

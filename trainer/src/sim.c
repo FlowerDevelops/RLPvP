@@ -150,6 +150,25 @@ static void disengage_reward(Fighter *f, float dealt, float taken, float dist, f
     if(--f->post_hit_ticks<0) f->post_hit_ticks=0;
 }
 
+/* Combo bookkeeping for one fighter after attacks resolve: consecutive
+ * untouched hits within the window build a chain paying per level beyond
+ * the first (capped); taking damage breaks the chain. */
+static void combo_reward(Fighter *f, float dealt, float taken, float *rew){
+    if(dealt>0.f && taken<=0.f){
+        f->combo = (f->combo_timer>0) ? f->combo+1 : 1;
+        f->combo_timer = REW_COMBO_WINDOW_TICKS;
+        if(f->combo>1){
+            int lvl = f->combo-1;
+            if(lvl>REW_COMBO_MAX_LEVEL) lvl=REW_COMBO_MAX_LEVEL;
+            *rew += REW_COMBO_BONUS_PER_LEVEL * (float)lvl;
+        }
+    } else if(taken>0.f){
+        f->combo=0; f->combo_timer=0;
+    } else if(f->combo_timer>0){
+        if(--f->combo_timer<=0){ f->combo_timer=0; f->combo=0; }
+    }
+}
+
 void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
     const Fighter *self = (who==1)?&s->a:&s->b;
     const Fighter *opp  = (who==1)?&s->b:&s->a;
@@ -275,8 +294,21 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     if(swung_b && dmg_b<=0.f) rb -= REW_WHiff_PENALTY;
     /* Attack pressed while still on cooldown is wasted: penalize per press
      * so the policy learns to strike only when ready (spacing). */
-    if(act_a[ACT_ATTACK]==1 && a_cd_now>0) ra -= REW_EARLY_PRESS_PENALTY;
-    if(act_b[ACT_ATTACK]==1 && b_cd_now>0) rb -= REW_EARLY_PRESS_PENALTY;
+    if(act_a[ACT_ATTACK]==1 && a_cd_now>0){ ra -= REW_EARLY_PRESS_PENALTY; s->a.pressed_early=1; }
+    if(act_b[ACT_ATTACK]==1 && b_cd_now>0){ rb -= REW_EARLY_PRESS_PENALTY; s->b.pressed_early=1; }
+    /* Patient strike: hit landed with no early presses since the last swing. */
+    if(swung_a){
+        if(dmg_a>0.f && s->a.has_swung && !s->a.pressed_early) ra += REW_PATIENT_HIT_BONUS;
+        s->a.pressed_early=0; s->a.has_swung=1;
+    }
+    if(swung_b){
+        if(dmg_b>0.f && s->b.has_swung && !s->b.pressed_early) rb += REW_PATIENT_HIT_BONUS;
+        s->b.pressed_early=0; s->b.has_swung=1;
+    }
+    /* Waiting ready: on cooldown, in striking range facing the opponent,
+     * and not pressing attack -- holding spacing until the hit is due. */
+    if(a_cd_now>0 && act_a[ACT_ATTACK]!=1 && dist_now<=ATTACK_RANGE && facing_dot_to(&s->a,&s->b)>=ATTACK_MIN_FACING_DOT) ra += REW_WAIT_READY_BONUS;
+    if(b_cd_now>0 && act_b[ACT_ATTACK]!=1 && dist_now<=ATTACK_RANGE && facing_dot_to(&s->b,&s->a)>=ATTACK_MIN_FACING_DOT) rb += REW_WAIT_READY_BONUS;
     /* Crit setup: jumping off in striking range facing the opponent. The
      * feedforward obs cannot distinguish rising from falling (no vy), so
      * reward the takeoff itself -- credit lands exactly on the jump action. */
@@ -298,6 +330,9 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Hit-and-disengage: leave opponent range untouched shortly after a hit. */
     disengage_reward(&s->a, dmg_a, dmg_b, dist_now, &ra);
     disengage_reward(&s->b, dmg_b, dmg_a, dist_now, &rb);
+    /* Combo chains: consecutive untouched hits pay escalating bonuses. */
+    combo_reward(&s->a, dmg_a, dmg_b, &ra);
+    combo_reward(&s->b, dmg_b, dmg_a, &rb);
 
     {
         float new_dist = dist_now;
