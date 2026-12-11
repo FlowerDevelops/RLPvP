@@ -186,18 +186,28 @@ static void combo_reward(Fighter *f, float dealt, float taken, int crit, float *
  * nothing. Any other takeoff is charged as wasted. */
 static void jump_setup_tick(Fighter *f, int gnd_pre, float dist, float facing, float dealt, int crit, float *rew){
     if(gnd_pre && !f->on_ground){
+        *rew -= REW_TAKEOFF_COST; /* every takeoff must earn its keep */
         if(!f->sprint_active && dist<=ATTACK_RANGE+REW_JUMP_RANGE_MARGIN && facing>0.5f){
             f->jump_setup_timer = REW_JUMP_SETUP_WINDOW_TICKS;
-            if(dealt>0.f){ if(crit) *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
+            if(dealt>0.f){
+                if(crit) *rew += REW_JUMP_ATTACK_BONUS;
+                else *rew -= REW_JUMP_FAIL_PENALTY;
+                f->jump_setup_timer=0;
+            }
         } else {
             *rew -= REW_JUMP_WASTE_PENALTY;
         }
         return;
     }
-    /* Setup pays only when the connecting hit is actually a crit; any
-     * connecting hit consumes the pending setup. */
-    if(dealt>0.f && f->jump_setup_timer>0){ if(crit) *rew += REW_JUMP_ATTACK_BONUS; f->jump_setup_timer=0; }
-    else if(f->jump_setup_timer>0){ if(--f->jump_setup_timer<=0) f->jump_setup_timer=0; }
+    /* Setup pays only when the connecting hit is actually a crit; a non-crit
+     * connection or an expired window is charged as a failed setup. */
+    if(dealt>0.f && f->jump_setup_timer>0){
+        if(crit) *rew += REW_JUMP_ATTACK_BONUS; else *rew -= REW_JUMP_FAIL_PENALTY;
+        f->jump_setup_timer=0;
+    }
+    else if(f->jump_setup_timer>0){
+        if(--f->jump_setup_timer<=0){ f->jump_setup_timer=0; *rew -= REW_JUMP_FAIL_PENALTY; }
+    }
 }
 
 /* Stuck-strafe bookkeeping: penalize holding one strafe direction past a

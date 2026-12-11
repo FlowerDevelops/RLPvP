@@ -400,20 +400,21 @@ static int cmd_selftest(void){
         REW_CHECK(ra>-0.06f && ra<0.0f, "attack pressed on cooldown penalized");
 
         /* 6o. jump-attack setup: takeoff in striking range facing B arms the
-         * bonus but pays nothing yet; it pays on the connecting hit next tick.
-         * Tick1 ra ~= 0.019 (facing only), tick2 hit ra ~= 10.269 incl. +0.25.
-         * Far control (dist 6): takeoff charged as wasted + range penalty. */
+         * bonus (charged the 1.0 takeoff cost immediately); a connecting
+         * non-crit hit consumes it and pays the fail charge instead.
+         * Tick1 ra ~= -0.981, tick2 hit ra ~= 10.019 incl. -0.5 fail charge.
+         * Far control (dist 6): takeoff + waste charged, plus range penalty. */
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_armed: ra=%.3f a_on_ground=%d timer=%d\n", ra, sim.a.on_ground, sim.a.jump_setup_timer);
         REW_CHECK(sim.a.on_ground==0 && sim.a.jump_setup_timer>0, "jump takeoff in range arms setup bonus");
-        REW_CHECK(ra>-0.05f && ra<0.1f, "no setup pay on takeoff tick (hop-farm guard)");
+        REW_CHECK(ra>-1.05f && ra<-0.9f, "takeoff charged immediately (jump must earn its keep)");
         rw_idle(aa,1); rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_paid: ra=%.3f timer=%d\n", ra, sim.a.jump_setup_timer);
-        REW_CHECK(ra>10.4f && ra<10.6f && sim.a.jump_setup_timer==0, "non-crit hit consumes setup without paying it");
+        REW_CHECK(ra>9.9f && ra<10.1f && sim.a.jump_setup_timer==0, "non-crit hit consumes setup and pays fail charge");
         /* land, jump again, and connect with a falling crit: setup pays now */
         for(int k=0;k<15 && !sim.a.on_ground;k++){
             rw_idle(aa,0); rw_idle(ab,0);
@@ -428,12 +429,25 @@ static int cmd_selftest(void){
         printf("rewards jump_setup_crit: ra=%.3f timer=%d b_hp=%.1f\n", ra, sim.a.jump_setup_timer, sim.b.health);
         REW_CHECK(ra>14.7f && ra<14.9f && sim.a.jump_setup_timer==0, "setup bonus paid on connecting crit");
         REW_CHECK(sim.b.health==5.0f, "rising hit (6) + crit (9) damage total (control)");
+        /* expired setup: takeoff in range, never connect -> fail charge on expiry */
+        sim_reset(&sim,&rs,0.0f);
+        rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 2.f,0.f,90.f,20.f);
+        rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
+        sim_step(&sim,aa,ab,&ra,&rb); /* takeoff arms */
+        float ra_exp=0.f; int expired=0;
+        for(int k=0;k<20 && !expired;k++){
+            rw_idle(aa,0); rw_idle(ab,0);
+            sim_step(&sim,aa,ab,&ra,&rb);
+            if(sim.a.jump_setup_timer==0){ expired=1; ra_exp=ra; }
+        }
+        printf("rewards jump_expired: ra=%.3f expired=%d\n", ra_exp, expired);
+        REW_CHECK(expired && ra_exp<-0.4f && ra_exp>-0.6f, "expired jump setup charged as failed");
         sim_reset(&sim,&rs,0.0f);
         rw_place(&sim.a, 0.f,0.f,90.f,20.f); rw_place(&sim.b, 6.f,0.f,90.f,20.f);
         rw_idle(aa,0); aa[ACT_JUMP]=1; rw_idle(ab,0);
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards jump_setup_far: ra=%.3f\n", ra);
-        REW_CHECK(ra>-0.26f && ra<-0.16f, "far jump takeoff charged as wasted");
+        REW_CHECK(ra>-1.3f && ra<-1.1f, "far jump takeoff charged takeoff cost + waste");
 
         /* 6p. jitter: steady -9deg turn vs flip to +9deg (prev step -9).
          * Flip must pay the yaw-change penalty (~0.03) over the steady tick. */
@@ -472,7 +486,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards sprint_jump_setup: ra=%.3f a_on_ground=%d sprint=%d\n", ra, sim.a.on_ground, sim.a.sprint_active);
         REW_CHECK(sim.a.on_ground==0 && sim.a.sprint_active==1, "sprinting takeoff airborne (control)");
-        REW_CHECK(ra>-0.22f && ra<-0.12f, "no jump-setup bonus while sprinting (takeoff charged as wasted)");
+        REW_CHECK(ra>-1.3f && ra<-1.05f, "no jump-setup bonus while sprinting (takeoff charged as wasted)");
 
         /* 6s. waiting ready: on cooldown in striking range facing B, not pressing.
          * ra = +0.02 wait + 0.02 facing - 0.001 ~= 0.039 */

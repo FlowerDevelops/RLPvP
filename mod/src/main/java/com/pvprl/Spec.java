@@ -79,6 +79,8 @@ public final class Spec {
     public static final float REW_JUMP_RANGE_MARGIN = 1.0f;
     public static final int REW_JUMP_SETUP_WINDOW_TICKS = 15; // paid only if a hit lands in window after takeoff
     public static final float REW_JUMP_WASTE_PENALTY = 0.2f;  // jump without setup conditions
+    public static final float REW_TAKEOFF_COST = 1.0f;        // every takeoff: jumping must earn its keep
+    public static final float REW_JUMP_FAIL_PENALTY = 0.5f;   // setup connected non-crit or expired unconnected
     public static final float REW_RANGE_PENALTY = 0.01f;      // per tick while opponent out of striking range
     public static final float REW_SPRINT_CLOSE_BONUS = 0.03f; // per tick sprinting toward opponent while closing out-of-range distance
     public static final float REW_STRAFE_STUCK_PENALTY = 0.02f; // per tick holding one strafe direction while engaged, past grace streak

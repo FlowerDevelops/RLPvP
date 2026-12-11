@@ -86,6 +86,12 @@
 #define REW_JUMP_RANGE_MARGIN 1.0f
 /* Jumping without the setup conditions (out of range / not facing / sprinting) */
 #define REW_JUMP_WASTE_PENALTY 0.2f
+/* Every takeoff is charged: jumping must earn its keep (only a connecting
+ * crit pays it back). Without this, in-range jumping is free and crit
+ * variance makes jump-spam weakly dominant over grounded combos. */
+#define REW_TAKEOFF_COST 1.0f
+/* A setup that connects non-crit, or expires without connecting, is charged. */
+#define REW_JUMP_FAIL_PENALTY 0.5f
 /* Per-tick penalty while the opponent is out of striking range: closing
  * distance is always worth something (never fades), so a passive policy
  * cannot idle at range for free. */
