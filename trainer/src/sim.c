@@ -70,14 +70,23 @@ static void fighter_step(Fighter *f, const Fighter *opp, const int act[ACT_HEADS
 
     float fx,fz; yaw_to_dir(f->yaw_deg,&fx,&fz);
     float rx=fz, rz=-fx; /* right */
+    /* Far-range backpedal override (mirrors client): beyond striking range a
+     * "back" output approaches instead of retreating forever. Without this the
+     * policy exploits the arena clamp by backpedalling (0-damage draws vs pool,
+     * endless retreat in open world). Close-range back/kiting preserved. */
+    int eff_move = act[ACT_MOVE];
+    if(opp && eff_move==0){
+        float ddx = opp->x - f->x, ddz = opp->z - f->z;
+        if(sqrtf(ddx*ddx + ddz*ddz) > 3.25f) eff_move = 2;
+    }
     float wish_x=0.f, wish_z=0.f;
-    if(act[ACT_MOVE]==2){ wish_x+=fx; wish_z+=fz; }
-    else if(act[ACT_MOVE]==0){ wish_x-=fx; wish_z-=fz; }
+    if(eff_move==2){ wish_x+=fx; wish_z+=fz; }
+    else if(eff_move==0){ wish_x-=fx; wish_z-=fz; }
     if(act[ACT_STRAFE]==2){ wish_x+=rx; wish_z+=rz; }
     else if(act[ACT_STRAFE]==0){ wish_x-=rx; wish_z-=rz; }
     float len = sqrtf(wish_x*wish_x + wish_z*wish_z);
     if(len>1e-5f){ wish_x/=len; wish_z/=len; }
-    float max_spd = MAX_SPEED * ((act[ACT_SPRINT]==1 && act[ACT_MOVE]==2) ? SPRINT_MULT : 1.0f);
+    float max_spd = MAX_SPEED * ((act[ACT_SPRINT]==1 && eff_move==2) ? SPRINT_MULT : 1.0f);
     float target_vx = wish_x * max_spd;
     float target_vz = wish_z * max_spd;
     float dvx = target_vx - f->vx;

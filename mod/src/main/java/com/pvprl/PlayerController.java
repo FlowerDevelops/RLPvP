@@ -39,6 +39,13 @@ public final class PlayerController {
     private String loadedFrom = "(none)";
     private int attackCooldown = 0;
     private int attackPulseTicks = 0; // attack key currently held down (release next tick)
+    // Aim smoothing state (client obs are noisy: remote entity velocities spike
+    // on interpolation/knockback, which made the aim floor jitter violently).
+    private double smoothYawStep = 0.0;
+    private double smoothPitchStep = 0.0;
+    private double leadVx = 0.0, leadVy = 0.0, leadVz = 0.0;
+    private boolean leadInit = false;
+    private int smoothTargetId = -1;
     private int tickCount = 0;
     private int targetId = -1;
     private String lastStatus = "stopped";
@@ -148,6 +155,10 @@ public final class PlayerController {
             return;
         }
         targetId = target.getId();
+        if (smoothTargetId != targetId) { // reset smoothing on target switch
+            smoothTargetId = targetId;
+            smoothYawStep = 0.0; smoothPitchStep = 0.0; leadInit = false;
+        }
         lastStatus = "running (target=" + target.getName().getString() + ")";
 
         float[] obs = buildObservation(player, target);
@@ -239,7 +250,14 @@ public final class PlayerController {
         double capDeg = Math.abs(Spec.TURN_BINS_DEG[t]);
         // Aim at the target's predicted position ~2 ticks ahead (input/network
         // latency), like a human leading a strafing opponent. Sim mirrors this.
-        Vec3 tv = target.getDeltaMovement().scale(20.0); // blocks/sec
+        Vec3 tvRaw = target.getDeltaMovement().scale(20.0); // blocks/sec
+        if (!leadInit) { leadVx = tvRaw.x; leadVy = tvRaw.y; leadVz = tvRaw.z; leadInit = true; }
+        else { // EMA: remote velocities spike on interpolation corrections
+            leadVx += (tvRaw.x - leadVx) * 0.35;
+            leadVy += (tvRaw.y - leadVy) * 0.35;
+            leadVz += (tvRaw.z - leadVz) * 0.35;
+        }
+        Vec3 tv = new Vec3(leadVx, leadVy, leadVz);
         double aimX = target.getX() + tv.x * 0.10;
         double aimY = target.getY() + tv.y * 0.10;
         double aimZ = target.getZ() + tv.z * 0.10;
@@ -267,13 +285,24 @@ public final class PlayerController {
         double desiredPitch = -Math.toDegrees(Math.atan2(eyeDy, Math.max(distH, 1e-4)));
         double pitchDiff = desiredPitch - player.getXRot();
         double pitchStepDeg = Math.abs(pitchDiff) < 0.3 ? 0.0 : Math.max(-6.0, Math.min(6.0, pitchDiff));
-        if (yawStepDeg != 0.0 || pitchStepDeg != 0.0) {
-            player.turn(yawStepDeg / 0.15, pitchStepDeg / 0.15);
+        // Smooth the applied steps (EMA): greedy policy + noisy client obs
+        // otherwise flips direction each tick -> visible mouse jitter.
+        smoothYawStep += (yawStepDeg - smoothYawStep) * 0.45;
+        smoothPitchStep += (pitchStepDeg - smoothPitchStep) * 0.45;
+        double appliedYaw = Math.abs(smoothYawStep) < 0.05 ? 0.0 : smoothYawStep;
+        double appliedPitch = Math.abs(smoothPitchStep) < 0.05 ? 0.0 : smoothPitchStep;
+        if (appliedYaw != 0.0 || appliedPitch != 0.0) {
+            player.turn(appliedYaw / 0.15, appliedPitch / 0.15);
         }
 
-        // Movement inputs
-        boolean forward = action.move() == 2;
-        boolean back = action.move() == 0;
+        // Movement inputs. Far-range backpedal override (mirrored in sim):
+        // the trained policy learned to back away whenever far (exploiting the
+        // sim arena clamp), which in open world = endless retreat. Beyond
+        // striking range, a "back" output is executed as forward (approach);
+        // close-range back/kiting is preserved.
+        double distToTarget = Math.sqrt(dxT * dxT + dzT * dzT);
+        boolean forward = action.move() == 2 || (action.move() == 0 && distToTarget > 3.25);
+        boolean back = action.move() == 0 && distToTarget <= 3.25;
         boolean left = action.strafe() == 0;
         boolean right = action.strafe() == 2;
         boolean jump = action.jump() == 1;
