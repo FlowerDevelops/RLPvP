@@ -1,0 +1,58 @@
+package com.pvprl;
+
+/**
+ * Canonical observation/action/reward spec.
+ * MUST match shared/spec.h and shared/spec.json (and the C trainer).
+ */
+public final class Spec {
+    private Spec() {}
+
+    public static final int OBS_DIM = 18;
+
+    // Action heads: [move, strafe, turn, jump, sprint, attack]
+    public static final int ACT_MOVE = 0;   // 0=back 1=none 2=forward
+    public static final int ACT_STRAFE = 1; // 0=left 1=none 2=right
+    public static final int ACT_TURN = 2;   // 0=left 1=none 2=right
+    public static final int ACT_JUMP = 3;   // 0=no 1=yes
+    public static final int ACT_SPRINT = 4; // 0=no 1=yes
+    public static final int ACT_ATTACK = 5; // 0=no 1=yes
+    public static final int ACT_HEADS = 6;
+
+    public static final int[] HEAD_SIZES = {3, 3, 3, 2, 2, 2};
+
+    // Observation indices
+    public static final int O_REL_FWD = 0;
+    public static final int O_REL_RIGHT = 1;
+    public static final int O_REL_VEL_FWD = 2;
+    public static final int O_REL_VEL_RIGHT = 3;
+    public static final int O_DISTANCE = 4;
+    public static final int O_SELF_HP = 5;
+    public static final int O_OPP_HP = 6;
+    public static final int O_SELF_CD = 7;
+    public static final int O_OPP_CD = 8;
+    public static final int O_SELF_HURT = 9;
+    public static final int O_OPP_HURT = 10;
+    public static final int O_SELF_GROUND = 11;
+    public static final int O_OPP_GROUND = 12;
+    public static final int O_WALL_FWD = 13;
+    public static final int O_WALL_BACK = 14;
+    public static final int O_WALL_LEFT = 15;
+    public static final int O_WALL_RIGHT = 16;
+    public static final int O_FACING_DOT = 17;
+
+    // Sim/game constants (must match trainer)
+    public static final float MAX_TICKS = 600f;
+    public static final float ARENA_HALF_SIZE = 7.0f;
+    public static final float TURN_DEG_PER_TICK = 18.0f;
+    public static final float ATTACK_RANGE = 3.0f;
+    public static final int ATTACK_COOLDOWN_TICKS = 10;
+    public static final float ATTACK_DAMAGE = 6.0f;
+    public static final float MAX_HEALTH = 20.0f;
+
+    // Rewards (must match trainer)
+    public static final float REW_DAMAGE_DEALT = 1.0f;
+    public static final float REW_DAMAGE_TAKEN = -1.0f;
+    public static final float REW_WIN = 5.0f;
+    public static final float REW_LOSE = -5.0f;
+    public static final float REW_TIME_PENALTY = -0.001f;
+}

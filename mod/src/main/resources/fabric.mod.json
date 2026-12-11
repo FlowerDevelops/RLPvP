@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "pvprl",
+  "version": "${version}",
+  "name": "PVP RL",
+  "description": "Two AI fighters continuously PvP and improve through reinforcement learning (CPU-only). Training core is a C PPO trainer; this mod runs inference and optional online training bridge.",
+  "authors": ["pvprl"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.pvprl.PvpRlMod"
+    ],
+    "client": [
+      "com.pvprl.PvpRlClientMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

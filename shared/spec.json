@@ -1,0 +1,45 @@
+{
+  "obs_dim": 18,
+  "action_heads": {
+    "move": 3,
+    "strafe": 3,
+    "turn": 3,
+    "jump": 2,
+    "sprint": 2,
+    "attack": 2
+  },
+  "obs_names": [
+    "rel_forward", "rel_right", "rel_vel_forward", "rel_vel_right",
+    "distance", "self_health", "opp_health",
+    "self_attack_cd", "opp_attack_cd", "self_hurt_time", "opp_hurt_time",
+    "self_on_ground", "opp_on_ground",
+    "wall_forward", "wall_back", "wall_left", "wall_right", "facing_dot"
+  ],
+  "reward": {
+    "damage_dealt": 1.0,
+    "damage_taken": -1.0,
+    "win": 5.0,
+    "lose": -5.0,
+    "time_penalty": -0.001,
+    "aim_distance_scale_initial": 0.01,
+    "aim_distance_fade_steps": 2000000
+  },
+  "sim": {
+    "dt": 0.05,
+    "max_ticks": 600,
+    "arena_half_size": 7.0,
+    "max_speed": 4.3,
+    "sprint_mult": 1.3,
+    "accel": 40.0,
+    "friction": 0.8,
+    "gravity": -20.0,
+    "jump_vel": 7.0,
+    "turn_deg_per_tick": 18.0,
+    "attack_range": 3.0,
+    "attack_cooldown_ticks": 10,
+    "attack_damage": 6.0,
+    "max_health": 20.0,
+    "knockback": 0.4,
+    "hurt_ticks": 10
+  }
+}

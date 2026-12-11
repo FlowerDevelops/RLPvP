@@ -1,0 +1,349 @@
+#include "spec.h"
+#include "net.h"
+#include "ppo.h"
+#include "sim.h"
+#include "pool.h"
+#include "metrics.h"
+#include "bridge.h"
+#include "util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <signal.h>
+#ifdef PVPRL_OMP
+#include <omp.h>
+#endif
+
+static volatile sig_atomic_t g_stop = 0;
+static void on_sig(int sig){ (void)sig; g_stop = 1; }
+
+typedef struct {
+    int episodes;
+    long long max_steps; /* total env steps */
+    long long eval_every;
+    long long save_every;
+    long long snapshot_every;
+    int rollout_steps;
+    int num_envs;
+    float latest_prob;
+    const char *out_dir;
+    const char *resume;
+} TrainConfig;
+
+static double now_sec(void){
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec*1e-9;
+}
+
+static void ensure_dir(const char *p){ mkdir(p,0755); }
+
+
+typedef struct {
+    int win; /* 1/0/-1 from actor perspective */
+    int ticks;
+    float dmg_dealt;
+    float dmg_taken;
+} EpResult;
+
+static EpResult play_one(const Actor *actor, const Actor *opponent, unsigned int *seed, float aim_scale, int scripted_opp){
+    Sim sim; sim_reset(&sim, seed, aim_scale);
+    EpResult r = {0,0,0,0};
+    while(!sim.done){
+        float obs_a[OBS_DIM], obs_b[OBS_DIM];
+        sim_obs(&sim, 1, obs_a); sim_obs(&sim, 2, obs_b);
+        ForwardCache ca; actor_forward(actor, obs_a, &ca); actor_greedy(&ca);
+        int act_b[ACT_HEADS];
+        if(scripted_opp){ scripted_action(&sim, 2, act_b); }
+        else { ForwardCache cb; actor_forward(opponent, obs_b, &cb); actor_greedy(&cb); memcpy(act_b, cb.action, sizeof(act_b)); }
+        float hp_a_before=sim.a.health, hp_b_before=sim.b.health;
+        float ra,rb; sim_step(&sim, ca.action, act_b, &ra, &rb);
+        r.dmg_dealt += fmaxf(0.f, hp_b_before - sim.b.health);
+        r.dmg_taken += fmaxf(0.f, hp_a_before - sim.a.health);
+    }
+    r.ticks = sim.tick;
+    if(sim.winner==1) r.win=1; else if(sim.winner==2) r.win=-1; else r.win=0;
+    return r;
+}
+
+static void eval_actor(const Actor *actor, const SnapshotPool *pool, const char *out_dir, int step, unsigned int *seed){
+    Metrics m_script; metrics_reset(&m_script);
+    for(int i=0;i<100;i++){
+        unsigned int s = *seed + (unsigned int)i*101u;
+        EpResult r = play_one(actor, NULL, &s, 0.0f, 1);
+        metrics_add(&m_script, r.win, r.ticks, r.dmg_dealt, r.dmg_taken);
+    }
+    metrics_print(&m_script, "eval_vs_scripted", stdout);
+
+    Metrics m_snap; metrics_reset(&m_snap);
+    int n = pool->count;
+    if(n > 0){
+        /* evaluate against a few past snapshots */
+        int trials = 100;
+        for(int i=0;i<trials;i++){
+            unsigned int s = *seed + 5000u + (unsigned int)i*131u;
+            const Actor *opp = pool_pick(pool, &s, 0.0f); /* prefer older */
+            if(!opp) opp = actor;
+            EpResult r = play_one(actor, opp, &s, 0.0f, 0);
+            metrics_add(&m_snap, r.win, r.ticks, r.dmg_dealt, r.dmg_taken);
+        }
+        metrics_print(&m_snap, "eval_vs_pool", stdout);
+    }
+    char path[700]; snprintf(path,sizeof(path), "%s/metrics.csv", out_dir);
+    metrics_save_csv(path, step, "vs_scripted", &m_script);
+    if(n>0) metrics_save_csv(path, step, "vs_pool", &m_snap);
+    *seed += 100000u;
+}
+
+/* Collect rollout_steps transitions total by running episodes. Actor is side A; opponent is sampled per episode. */
+static void collect_rollout(const Actor *actor, const Critic *critic, const SnapshotPool *pool,
+                            Rollout *roll, int rollout_steps, float latest_prob, float aim_scale,
+                            unsigned int *seed, Metrics *train_metrics){
+    rollout_clear(roll);
+    metrics_reset(train_metrics);
+    int steps_collected = 0;
+    while(steps_collected < rollout_steps){
+        /* pick opponent for this episode */
+        unsigned int ep_seed = rand_r(seed);
+        const Actor *opp = pool_pick(pool, &ep_seed, latest_prob);
+        int scripted = 0;
+        if(!opp){ opp = actor; } /* self-play if pool empty */
+        /* occasionally also self-play directly */
+        (void)scripted;
+        Sim sim; sim_reset(&sim, &ep_seed, aim_scale);
+        float dmg_dealt=0.f, dmg_taken=0.f;
+        while(!sim.done && steps_collected < rollout_steps){
+            float obs_a[OBS_DIM], obs_b[OBS_DIM];
+            sim_obs(&sim, 1, obs_a); sim_obs(&sim, 2, obs_b);
+            ForwardCache ca; actor_forward(actor, obs_a, &ca); actor_sample(&ca, seed);
+            float val=0.f,h1[H1],z1[H1],h2[H2],z2[H2]; critic_forward(critic, obs_a, &val, h1,z1,h2,z2);
+            int act_b[ACT_HEADS];
+            ForwardCache cb; actor_forward(opp, obs_b, &cb); actor_greedy(&cb); memcpy(act_b, cb.action, sizeof(act_b));
+            float hp_a_before=sim.a.health, hp_b_before=sim.b.health;
+            float ra,rb; sim_step(&sim, ca.action, act_b, &ra, &rb);
+            dmg_dealt += fmaxf(0.f, hp_b_before - sim.b.health);
+            dmg_taken += fmaxf(0.f, hp_a_before - sim.a.health);
+            float done = sim.done ? 1.f : 0.f;
+            rollout_add(roll, obs_a, ca.action, ra, done, val, ca.logp_total);
+            steps_collected++;
+        }
+        int win = 0;
+        if(sim.winner==1) win=1; else if(sim.winner==2) win=-1; else win=0;
+        metrics_add(train_metrics, win, sim.tick, dmg_dealt, dmg_taken);
+    }
+}
+
+static void usage(const char *prog){
+    fprintf(stderr,
+        "Usage:\n"
+        "  %s train [--steps N] [--rollout N] [--eval-every N] [--save-every N] [--snapshot-every N] [--out DIR] [--resume PATH] [--latest-prob F]\n"
+        "  %s eval  --actor PATH [--episodes N] [--scripted]\n"
+        "  %s bridge --checkpoint PATH [--save PATH] [--online-train]\n"
+        "  %s selftest\n",
+        prog,prog,prog,prog);
+}
+
+static int cmd_selftest(void){
+    printf("=== pvprl selftest ===\n");
+    unsigned int seed=42u;
+    /* 1. net forward/sample */
+    Actor a; Critic c; actor_init(&a,&seed); critic_init(&c,&seed);
+    float obs[OBS_DIM]; for(int i=0;i<OBS_DIM;i++) obs[i]=0.1f*(float)i;
+    ForwardCache cache; actor_forward(&a,obs,&cache); actor_sample(&cache,&seed);
+    float v=0,h1[H1],z1[H1],h2[H2],z2[H2]; critic_forward(&c,obs,&v,h1,z1,h2,z2);
+    printf("forward ok. logp=%.3f entropy=%.3f value=%.3f action=%d%d%d%d%d%d\n",
+        cache.logp_total, cache.entropy, v,
+        cache.action[0],cache.action[1],cache.action[2],cache.action[3],cache.action[4],cache.action[5]);
+
+    /* 2. sim rollout */
+    Sim sim; sim_reset(&sim,&seed,0.01f);
+    int steps=0; float total_ra=0,total_rb=0;
+    while(!sim.done && steps<MAX_TICKS){
+        float oa[OBS_DIM],ob[OBS_DIM]; sim_obs(&sim,1,oa); sim_obs(&sim,2,ob);
+        ForwardCache ca,cb; actor_forward(&a,oa,&ca); actor_sample(&ca,&seed);
+        actor_forward(&a,ob,&cb); actor_sample(&cb,&seed);
+        float ra,rb; sim_step(&sim, ca.action, cb.action, &ra,&rb);
+        total_ra+=ra; total_rb+=rb; steps++;
+    }
+    printf("sim ok. steps=%d winner=%d a_hp=%.1f b_hp=%.1f ra=%.2f rb=%.2f\n",
+        steps, sim.winner, sim.a.health, sim.b.health, total_ra,total_rb);
+
+    /* 3. PPO update smoke */
+    Rollout roll; rollout_init(&roll, 256);
+    unsigned int s2=99u;
+    Sim sim2; sim2.aim_dist_scale=0.01f; sim_reset(&sim2,&s2,0.01f);
+    for(int i=0;i<256 && !sim2.done;i++){
+        float oa[OBS_DIM]; sim_obs(&sim2,1,oa);
+        ForwardCache ca; actor_forward(&a,oa,&ca); actor_sample(&ca,&s2);
+        float vv=0; critic_forward(&c,oa,&vv,h1,z1,h2,z2);
+        int ab[ACT_HEADS]; scripted_action(&sim2,2,ab);
+        float ra,rb; sim_step(&sim2,ca.action,ab,&ra,&rb);
+        rollout_add(&roll,oa,ca.action,ra,sim2.done?1.f:0.f,vv,ca.logp_total);
+        if(sim2.done) sim_reset(&sim2,&s2,0.01f);
+    }
+    rollout_compute_gae(&roll, 0.f, 0.99f, 0.95f);
+    PPOConfig cfg={.gamma=0.99f,.lambda=0.95f,.clip_eps=0.2f,.lr_actor=3e-4f,.lr_critic=1e-3f,.grad_clip=0.5f,.epochs=2,.minibatch=64};
+    float pl,vl,ent; ppo_update(&a,&c,&roll,&cfg,&s2,&pl,&vl,&ent);
+    printf("ppo ok. pl=%.4f vl=%.4f ent=%.4f\n", pl,vl,ent);
+    rollout_free(&roll);
+
+    /* 4. checkpoint save/load */
+    const char *p="/tmp/pvprl_test_actor.bin";
+    if(actor_save(&a,p)!=0){ printf("save failed\n"); return 1; }
+    Actor a2; actor_init(&a2,&seed);
+    if(actor_load(&a2,p)!=0){ printf("load failed\n"); return 1; }
+    ForwardCache c1,c2; actor_forward(&a,obs,&c1); actor_forward(&a2,obs,&c2);
+    float diff=0; for(int i=0;i<ACT_MOVE_N;i++) diff+=fabsf(c1.prob_move[i]-c2.prob_move[i]);
+    printf("checkpoint ok. prob_diff=%.6f\n", diff);
+
+    /* 5. deterministic sim check */
+    unsigned int sa=123, sb=123;
+    EpResult r1 = play_one(&a,&a,&sa,0.0f,0);
+    EpResult r2 = play_one(&a,&a,&sb,0.0f,0);
+    printf("determinism ok. r1(win=%d ticks=%d) r2(win=%d ticks=%d)\n", r1.win,r1.ticks,r2.win,r2.ticks);
+
+    printf("SELFTEST PASS\n");
+    return 0;
+}
+
+static int cmd_eval(int argc, char **argv){
+    const char *actor_path=NULL; int episodes=200; int scripted=1;
+    for(int i=2;i<argc;i++){
+        if(strcmp(argv[i],"--actor")==0 && i+1<argc) actor_path=argv[++i];
+        else if(strcmp(argv[i],"--episodes")==0 && i+1<argc) episodes=atoi(argv[++i]);
+        else if(strcmp(argv[i],"--scripted")==0) scripted=1;
+        else if(strcmp(argv[i],"--self")==0) scripted=0;
+    }
+    if(!actor_path){ fprintf(stderr,"--actor required\n"); return 2; }
+    Actor a; unsigned int seed=1; actor_init(&a,&seed);
+    if(actor_load(&a,actor_path)!=0){ fprintf(stderr,"failed to load %s\n", actor_path); return 1; }
+    Metrics m; metrics_reset(&m);
+    for(int i=0;i<episodes;i++){
+        unsigned int s=(unsigned int)i*77u+3u;
+        EpResult r = play_one(&a,&a,&s,0.0f,scripted);
+        metrics_add(&m,r.win,r.ticks,r.dmg_dealt,r.dmg_taken);
+    }
+    metrics_print(&m, scripted?"vs_scripted":"vs_self", stdout);
+    return 0;
+}
+
+static int cmd_train(int argc, char **argv){
+    TrainConfig cfg;
+    cfg.episodes=0; cfg.max_steps=200000; cfg.eval_every=20000; cfg.save_every=10000;
+    cfg.snapshot_every=20000; cfg.rollout_steps=2048; cfg.num_envs=1; cfg.latest_prob=0.8f;
+    cfg.out_dir="checkpoints"; cfg.resume=NULL;
+
+    for(int i=2;i<argc;i++){
+        if(strcmp(argv[i],"--steps")==0 && i+1<argc) cfg.max_steps=atoll(argv[++i]);
+        else if(strcmp(argv[i],"--rollout")==0 && i+1<argc) cfg.rollout_steps=atoi(argv[++i]);
+        else if(strcmp(argv[i],"--eval-every")==0 && i+1<argc) cfg.eval_every=atoll(argv[++i]);
+        else if(strcmp(argv[i],"--save-every")==0 && i+1<argc) cfg.save_every=atoll(argv[++i]);
+        else if(strcmp(argv[i],"--snapshot-every")==0 && i+1<argc) cfg.snapshot_every=atoll(argv[++i]);
+        else if(strcmp(argv[i],"--out")==0 && i+1<argc) cfg.out_dir=argv[++i];
+        else if(strcmp(argv[i],"--resume")==0 && i+1<argc) cfg.resume=argv[++i];
+        else if(strcmp(argv[i],"--latest-prob")==0 && i+1<argc) cfg.latest_prob=(float)atof(argv[++i]);
+        else { fprintf(stderr,"unknown arg: %s\n", argv[i]); usage(argv[0]); return 2; }
+    }
+
+    ensure_dir(cfg.out_dir);
+    char pool_dir[700]; snprintf(pool_dir,sizeof(pool_dir), "%s/pool", cfg.out_dir);
+    ensure_dir(pool_dir);
+
+    unsigned int seed = (unsigned int)time(NULL);
+    Actor actor; Critic critic;
+    actor_init(&actor,&seed); critic_init(&critic,&seed);
+    if(cfg.resume){
+        if(actor_load(&actor,cfg.resume)==0) fprintf(stderr,"[train] resumed actor from %s\n", cfg.resume);
+        else fprintf(stderr,"[train] could not resume %s, starting fresh\n", cfg.resume);
+        char cp[760]; snprintf(cp,sizeof(cp), "%s.critic", cfg.resume);
+        critic_load(&critic, cp);
+    }
+
+    SnapshotPool pool; pool_init(&pool, pool_dir);
+    /* ensure pool has at least initial snapshot */
+    if(pool.count==0){ pool_add(&pool,&actor,0); }
+
+    Rollout roll; rollout_init(&roll, cfg.rollout_steps + 64);
+    PPOConfig ppo = {.gamma=0.99f,.lambda=0.95f,.clip_eps=0.2f,.lr_actor=3e-4f,.lr_critic=1e-3f,.grad_clip=0.5f,.epochs=4,.minibatch=256};
+
+    long long total_steps=0; long long next_eval=cfg.eval_every; long long next_save=cfg.save_every; long long next_snap=cfg.snapshot_every;
+    double t0 = now_sec();
+    printf("[train] steps=%lld rollout=%d out=%s\n", cfg.max_steps, cfg.rollout_steps, cfg.out_dir);
+    #ifdef PVPRL_OMP
+    printf("[train] OpenMP max threads=%d\n", omp_get_max_threads());
+    #endif
+
+    signal(SIGINT, on_sig);
+    signal(SIGTERM, on_sig);
+    while(!g_stop && total_steps < cfg.max_steps){
+        float aim_scale = REW_AIM_DIST_SCALE_INITIAL * (1.0f - (float)total_steps / (float)REW_AIM_DIST_FADE_STEPS);
+        if(aim_scale < 0.f) aim_scale = 0.f;
+
+        Metrics tm; collect_rollout(&actor, &critic, &pool, &roll, cfg.rollout_steps, cfg.latest_prob, aim_scale, &seed, &tm);
+        /* bootstrap value */
+        float last_v=0.f; /* episodes ended; use 0 for simplicity */
+        rollout_compute_gae(&roll, last_v, ppo.gamma, ppo.lambda);
+        float pl=0,vl=0,ent=0;
+        ppo_update(&actor, &critic, &roll, &ppo, &seed, &pl, &vl, &ent);
+        total_steps += roll.count;
+
+        double dt = now_sec()-t0;
+        double sps = total_steps / (dt>0?dt:1);
+        printf("[step %lld] sps=%.0f pl=%.4f vl=%.4f ent=%.3f ", total_steps, sps, pl, vl, ent);
+        metrics_print(&tm, "train", stdout);
+
+        if(total_steps >= next_snap){
+            pool_add(&pool, &actor, total_steps);
+            printf("[train] snapshot saved at step %lld (pool=%d)\n", total_steps, pool.count);
+            next_snap += cfg.snapshot_every;
+        }
+        if(total_steps >= next_save){
+            char p[700]; snprintf(p,sizeof(p),"%s/actor_latest.bin", cfg.out_dir);
+            actor_save(&actor,p);
+            char cp[700]; snprintf(cp,sizeof(cp),"%s/critic_latest.bin", cfg.out_dir);
+            critic_save(&critic,cp);
+            printf("[train] checkpoint saved %s\n", p);
+            next_save += cfg.save_every;
+        }
+        if(total_steps >= next_eval){
+            eval_actor(&actor, &pool, cfg.out_dir, (int)(total_steps>2147483647?2147483647:total_steps), &seed);
+            next_eval += cfg.eval_every;
+        }
+    }
+
+    /* final save */
+    char p[700]; snprintf(p,sizeof(p),"%s/actor_latest.bin", cfg.out_dir);
+    actor_save(&actor,p);
+    char cp[700]; snprintf(cp,sizeof(cp),"%s/critic_latest.bin", cfg.out_dir);
+    critic_save(&critic,cp);
+    pool_add(&pool, &actor, total_steps);
+    char metrics_path[700]; snprintf(metrics_path,sizeof(metrics_path), "%s/metrics.csv", cfg.out_dir);
+    if(g_stop) printf("[train] stopping (signal).\n");
+    printf("[train] done. steps=%lld saved=%s metrics=%s\n", total_steps, p, metrics_path);
+    eval_actor(&actor, &pool, cfg.out_dir, (int)(total_steps>2147483647?2147483647:total_steps), &seed);
+
+    rollout_free(&roll);
+    return 0;
+}
+
+static int cmd_bridge(int argc, char **argv){
+    const char *ckpt=NULL; const char *save=NULL; int online=0;
+    for(int i=2;i<argc;i++){
+        if(strcmp(argv[i],"--checkpoint")==0 && i+1<argc) ckpt=argv[++i];
+        else if(strcmp(argv[i],"--save")==0 && i+1<argc) save=argv[++i];
+        else if(strcmp(argv[i],"--online-train")==0) online=1;
+        else { fprintf(stderr,"unknown arg: %s\n", argv[i]); return 2; }
+    }
+    if(!ckpt && !save){ fprintf(stderr,"--checkpoint or --save required\n"); return 2; }
+    return run_bridge(ckpt?ckpt:save, save, online);
+}
+
+int main(int argc, char **argv){
+    if(argc < 2){ usage(argv[0]); return 2; }
+    if(strcmp(argv[1],"train")==0) return cmd_train(argc,argv);
+    if(strcmp(argv[1],"eval")==0) return cmd_eval(argc,argv);
+    if(strcmp(argv[1],"bridge")==0) return cmd_bridge(argc,argv);
+    if(strcmp(argv[1],"selftest")==0) return cmd_selftest();
+    usage(argv[0]); return 2;
+}

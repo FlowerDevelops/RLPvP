@@ -1,0 +1,223 @@
+#include "sim.h"
+#include "util.h"
+#include <math.h>
+#include <string.h>
+
+static float deg2rad(float d){ return d * 0.017453292519943295f; }
+static void yaw_to_dir(float yaw_deg, float *fx, float *fz){
+    float r = deg2rad(yaw_deg);
+    *fx = sinf(r);
+    *fz = cosf(r);
+}
+static void clamp_arena(Fighter *f){
+    if(f->x > ARENA_HALF_SIZE){ f->x = ARENA_HALF_SIZE; f->vx = 0; }
+    if(f->x < -ARENA_HALF_SIZE){ f->x = -ARENA_HALF_SIZE; f->vx = 0; }
+    if(f->z > ARENA_HALF_SIZE){ f->z = ARENA_HALF_SIZE; f->vz = 0; }
+    if(f->z < -ARENA_HALF_SIZE){ f->z = -ARENA_HALF_SIZE; f->vz = 0; }
+}
+
+static void reset_fighter(Fighter *f, float x, float z, float yaw){
+    memset(f,0,sizeof(*f));
+    f->x=x; f->z=z; f->yaw_deg=yaw; f->health=MAX_HEALTH; f->on_ground=1; f->y=0; f->vy=0;
+}
+
+void sim_reset(Sim *s, unsigned int *seed, float aim_dist_scale){
+    memset(s,0,sizeof(*s));
+    s->seed = seed ? *seed : 1u;
+    s->aim_dist_scale = aim_dist_scale;
+    float jx = (randf01(&s->seed)-0.5f)*1.0f;
+    float jz = (randf01(&s->seed)-0.5f)*1.0f;
+    reset_fighter(&s->a, -3.0f + jx, 0.0f + jz, 90.0f);  /* faces +X toward b */
+    reset_fighter(&s->b,  3.0f - jx, 0.0f - jz, -90.0f); /* faces -X toward a */
+    s->tick=0; s->done=0; s->winner=0;
+    if(seed) *seed = s->seed;
+}
+
+static void fighter_step(Fighter *f, const int act[ACT_HEADS]){
+    if(act[ACT_TURN]==0) f->yaw_deg -= TURN_DEG_PER_TICK;
+    else if(act[ACT_TURN]==2) f->yaw_deg += TURN_DEG_PER_TICK;
+    if(f->yaw_deg > 180.f) f->yaw_deg -= 360.f;
+    if(f->yaw_deg < -180.f) f->yaw_deg += 360.f;
+
+    float fx,fz; yaw_to_dir(f->yaw_deg,&fx,&fz);
+    float rx=fz, rz=-fx; /* right */
+    float wish_x=0.f, wish_z=0.f;
+    if(act[ACT_MOVE]==2){ wish_x+=fx; wish_z+=fz; }
+    else if(act[ACT_MOVE]==0){ wish_x-=fx; wish_z-=fz; }
+    if(act[ACT_STRAFE]==2){ wish_x+=rx; wish_z+=rz; }
+    else if(act[ACT_STRAFE]==0){ wish_x-=rx; wish_z-=rz; }
+    float len = sqrtf(wish_x*wish_x + wish_z*wish_z);
+    if(len>1e-5f){ wish_x/=len; wish_z/=len; }
+    float max_spd = MAX_SPEED * ((act[ACT_SPRINT]==1 && act[ACT_MOVE]==2) ? SPRINT_MULT : 1.0f);
+    float target_vx = wish_x * max_spd;
+    float target_vz = wish_z * max_spd;
+    float dvx = target_vx - f->vx;
+    float dvz = target_vz - f->vz;
+    float maxdv = ACCEL * SIM_DT;
+    float dlen = sqrtf(dvx*dvx + dvz*dvz);
+    if(dlen > maxdv && dlen > 1e-6f){ dvx = dvx/dlen*maxdv; dvz = dvz/dlen*maxdv; }
+    f->vx += dvx; f->vz += dvz;
+    if(len < 1e-5f && f->on_ground){ f->vx *= FRICTION_GROUND; f->vz *= FRICTION_GROUND; }
+
+    if(act[ACT_JUMP]==1 && f->on_ground){ f->vy = JUMP_VEL; f->on_ground=0; }
+    f->vy += GRAVITY * SIM_DT;
+    f->y += f->vy * SIM_DT;
+    if(f->y <= 0.f){ f->y=0.f; f->vy=0.f; f->on_ground=1; } else f->on_ground=0;
+
+    f->x += f->vx * SIM_DT;
+    f->z += f->vz * SIM_DT;
+    clamp_arena(f);
+
+    if(f->attack_cd>0) f->attack_cd--;
+    if(f->hurt_time>0) f->hurt_time--;
+}
+
+static float dist2d(const Fighter *a, const Fighter *b){
+    float dx=a->x-b->x, dz=a->z-b->z; return sqrtf(dx*dx+dz*dz);
+}
+
+void sim_obs(const Sim *s, int who, float out[OBS_DIM]){
+    const Fighter *self = (who==1)?&s->a:&s->b;
+    const Fighter *opp  = (who==1)?&s->b:&s->a;
+    float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
+    float rx=fz, rz=-fx;
+    float dx = opp->x - self->x;
+    float dz = opp->z - self->z;
+    float dist = sqrtf(dx*dx+dz*dz);
+    float rel_fwd = dx*fx + dz*fz;
+    float rel_right = dx*rx + dz*rz;
+    float dvx = opp->vx - self->vx;
+    float dvz = opp->vz - self->vz;
+    float rel_vel_fwd = dvx*fx + dvz*fz;
+    float rel_vel_right = dvx*rx + dvz*rz;
+    float facing_dot = 0.f;
+    if(dist > 1e-5f) facing_dot = (dx/dist)*fx + (dz/dist)*fz;
+
+    /* wall distances along local axes (ray to axis-aligned arena bounds) */
+    float wall_fwd=99.f, wall_back=99.f, wall_left=99.f, wall_right=99.f;
+    float dirs[4][2] = {{fx,fz},{-fx,-fz},{-rx,-rz},{rx,rz}};
+    float *outs[4] = {&wall_fwd,&wall_back,&wall_left,&wall_right};
+    for(int k=0;k<4;k++){
+        float ddx=dirs[k][0], ddz=dirs[k][1];
+        float best=99.f;
+        if(fabsf(ddx)>1e-6f){ float t=((ddx>0?ARENA_HALF_SIZE:-ARENA_HALF_SIZE)-self->x)/ddx; if(t>0 && t<best) best=t; }
+        if(fabsf(ddz)>1e-6f){ float t=((ddz>0?ARENA_HALF_SIZE:-ARENA_HALF_SIZE)-self->z)/ddz; if(t>0 && t<best) best=t; }
+        *outs[k]=best;
+    }
+
+    out[O_REL_FWD] = clampf(rel_fwd / 10.0f, -1.f, 1.f);
+    out[O_REL_RIGHT] = clampf(rel_right / 10.0f, -1.f, 1.f);
+    out[O_REL_VEL_FWD] = clampf(rel_vel_fwd / 8.0f, -1.f, 1.f);
+    out[O_REL_VEL_RIGHT] = clampf(rel_vel_right / 8.0f, -1.f, 1.f);
+    out[O_DISTANCE] = clampf(dist / 14.0f, 0.f, 1.f);
+    out[O_SELF_HP] = self->health / MAX_HEALTH;
+    out[O_OPP_HP] = opp->health / MAX_HEALTH;
+    out[O_SELF_CD] = (float)self->attack_cd / (float)ATTACK_COOLDOWN_TICKS;
+    out[O_OPP_CD] = (float)opp->attack_cd / (float)ATTACK_COOLDOWN_TICKS;
+    out[O_SELF_HURT] = (float)self->hurt_time / (float)HURT_TICKS;
+    out[O_OPP_HURT] = (float)opp->hurt_time / (float)HURT_TICKS;
+    out[O_SELF_GROUND] = self->on_ground ? 1.f : 0.f;
+    out[O_OPP_GROUND] = opp->on_ground ? 1.f : 0.f;
+    out[O_WALL_FWD] = clampf(wall_fwd / 14.0f, 0.f, 1.f);
+    out[O_WALL_BACK] = clampf(wall_back / 14.0f, 0.f, 1.f);
+    out[O_WALL_LEFT] = clampf(wall_left / 14.0f, 0.f, 1.f);
+    out[O_WALL_RIGHT] = clampf(wall_right / 14.0f, 0.f, 1.f);
+    out[O_FACING_DOT] = clampf(facing_dot, -1.f, 1.f);
+}
+
+static void try_attack(Sim *s, int who, const int act[ACT_HEADS], float *dmg_dealt){
+    Fighter *self = (who==1)?&s->a:&s->b;
+    Fighter *opp  = (who==1)?&s->b:&s->a;
+    *dmg_dealt = 0.f;
+    if(act[ACT_ATTACK] != 1) return;
+    if(self->attack_cd > 0) return;
+    self->attack_cd = ATTACK_COOLDOWN_TICKS;
+    float dx = opp->x - self->x;
+    float dz = opp->z - self->z;
+    float dist = sqrtf(dx*dx+dz*dz);
+    if(dist > ATTACK_RANGE || dist < 1e-5f) return;
+    float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
+    float dot = (dx/dist)*fx + (dz/dist)*fz;
+    if(dot < 0.5f) return; /* ~60 deg cone */
+    if(opp->hurt_time > 0) return;
+    float dmg = ATTACK_DAMAGE;
+    opp->health -= dmg;
+    if(opp->health < 0.f) opp->health = 0.f;
+    opp->hurt_time = HURT_TICKS;
+    opp->vx += (dx/dist) * KNOCKBACK * 10.0f;
+    opp->vz += (dz/dist) * KNOCKBACK * 10.0f;
+    *dmg_dealt = dmg;
+}
+
+void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], float *rew_a, float *rew_b){
+    if(s->done){ *rew_a=0; *rew_b=0; return; }
+    float prev_dist = dist2d(&s->a, &s->b);
+    fighter_step(&s->a, act_a);
+    fighter_step(&s->b, act_b);
+    float dmg_a=0.f, dmg_b=0.f;
+    try_attack(s, 1, act_a, &dmg_a);
+    try_attack(s, 2, act_b, &dmg_b);
+
+    float ra = 0.f, rb = 0.f;
+    ra += dmg_a * REW_DAMAGE_DEALT;
+    ra += dmg_b * REW_DAMAGE_TAKEN;
+    rb += dmg_b * REW_DAMAGE_DEALT;
+    rb += dmg_a * REW_DAMAGE_TAKEN;
+    ra += REW_TIME_PENALTY;
+    rb += REW_TIME_PENALTY;
+
+    if(s->aim_dist_scale > 0.f){
+        float new_dist = dist2d(&s->a, &s->b);
+        float delta = prev_dist - new_dist; /* positive when closer */
+        ra += clampf(delta, -0.2f, 0.2f) * s->aim_dist_scale;
+        rb += clampf(-delta, -0.2f, 0.2f) * s->aim_dist_scale;
+    }
+
+    s->tick++;
+    if(s->a.health <= 0.f || s->b.health <= 0.f || s->tick >= MAX_TICKS){
+        s->done = 1;
+        if(s->b.health <= 0.f && s->a.health > 0.f){ s->winner=1; ra += REW_WIN; rb += REW_LOSE; }
+        else if(s->a.health <= 0.f && s->b.health > 0.f){ s->winner=2; rb += REW_WIN; ra += REW_LOSE; }
+        else {
+            if(s->a.health > s->b.health) { s->winner=1; ra += REW_WIN*0.25f; rb += REW_LOSE*0.25f; }
+            else if(s->b.health > s->a.health) { s->winner=2; rb += REW_WIN*0.25f; ra += REW_LOSE*0.25f; }
+            else { s->winner=0; }
+        }
+    }
+    *rew_a = ra; *rew_b = rb;
+}
+
+void scripted_action(const Sim *s, int who, int out[ACT_HEADS]){
+    for(int i=0;i<ACT_HEADS;i++) out[i]=0;
+    out[ACT_MOVE]=1; out[ACT_STRAFE]=1; out[ACT_TURN]=1; /* defaults */
+    const Fighter *self = (who==1)?&s->a:&s->b;
+    const Fighter *opp  = (who==1)?&s->b:&s->a;
+    float dx = opp->x - self->x;
+    float dz = opp->z - self->z;
+    float dist = sqrtf(dx*dx+dz*dz);
+    float fx,fz; yaw_to_dir(self->yaw_deg,&fx,&fz);
+    float rx=fz, rz=-fx;
+    float dot = 0.f; if(dist>1e-5f) dot = (dx/dist)*fx + (dz/dist)*fz;
+    float cross = 0.f; if(dist>1e-5f) cross = fx*(dz/dist) - fz*(dx/dist); /* >0 means target is to left in this coord? */
+    /* turn toward target */
+    float right_dot = (dist>1e-5f)? (dx/dist)*rx + (dz/dist)*rz : 0.f;
+    if(right_dot > 0.08f) out[ACT_TURN]=2;
+    else if(right_dot < -0.08f) out[ACT_TURN]=0;
+    else out[ACT_TURN]=1;
+
+    /* move: close distance if far, back up a bit if too close */
+    if(dist > 2.8f) { out[ACT_MOVE]=2; out[ACT_SPRINT]=1; }
+    else if(dist < 1.6f) { out[ACT_MOVE]=0; out[ACT_SPRINT]=0; }
+    else { out[ACT_MOVE]=1; out[ACT_SPRINT]=0; }
+
+    /* strafe circle */
+    out[ACT_STRAFE] = ((s->tick / 20) % 2 == 0) ? 2 : 0;
+
+    /* jump occasionally */
+    out[ACT_JUMP] = (s->tick % 40 == 0) ? 1 : 0;
+
+    /* attack when facing and in range */
+    if(dist <= ATTACK_RANGE && dot > 0.7f && self->attack_cd == 0) out[ACT_ATTACK]=1;
+    else out[ACT_ATTACK]=0;
+    (void)cross;
+}

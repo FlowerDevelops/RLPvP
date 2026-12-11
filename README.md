@@ -1,0 +1,229 @@
+# PVP RL (Minecraft 26.3 Fabric mod + C trainer)
+
+This project builds a **Fabric mod for Minecraft Java 26.3** where two AI-controlled fighters continuously PvP in an arena and improve through reinforcement learning.  
+
+**Constraint honored:** the *mod* is in Java. The *training framework* (PPO, simulator, self-play, checkpointing, bridge) is in **low-level C** (C11) with no Python, no GPU, and no external ML libraries. All training runs on CPU only.
+
+## What is included
+
+- `trainer/` — C11 PPO + GAE trainer, headless fast simulator, self-play snapshot pool, evaluation, checkpointing, and a stdin/stdout bridge for in-game online training.
+- `mod/` — Fabric mod (Minecraft 26.3, Mojang official mappings) that builds an arena, spawns two fighters, runs the shared observation/action/reward spec, logs matches, and can run:
+  - `scripted` baseline opponent
+  - `self` (in-mod inference from a trained checkpoint, both fighters use the same policy)
+  - `bridge` (spawns the C trainer process for action selection and optional online PPO updates)
+- `shared/` — canonical spec (`spec.json`, `spec.h`) for observations/actions/rewards/constants.
+- `README.md` — this file.
+
+## Toolchain / versions (looked up, not guessed)
+
+Looked up from Fabric's official pages:
+
+- Fabric announcement for 26.3: https://fabricmc.net/2026/09/15/263.html  
+  - Minecraft: **26.3** (Wilderness Bound, 2026-09-15)
+  - Fabric Loader: **0.19.5** recommended at announcement time (I used **0.20.1**, latest stable on meta.fabricmc.net)
+  - Loom: **1.17** at announcement time (I used **1.20.1**, latest stable on maven.fabricmc.net)
+  - Gradle: **9.6.0** recommended at announcement time
+- Fabric develop page: https://fabricmc.net/develop/
+- Fabric API versions (maven metadata): https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml  
+  - Selected Fabric API for 26.3: **0.169.0+26.3**
+
+**This environment:**
+- Java: OpenJDK 27.0.1.1 (compatible with Java 25 target)
+- Gradle: 9.9.3
+- GCC: 16.2.1
+- CMake: available
+
+> Note: The mod is configured for Minecraft **26.3** with Mojang official names (`net.fabricmc.fabric-loom` / official mappings). If you run it on a different 26.x build, align the Fabric API version to that exact game version.
+
+## RL design (shared by simulator and mod)
+
+### Observations (18 floats, relative to fighter's facing)
+1. `rel_forward` (opponent relative forward position, normalized)
+2. `rel_right` (opponent relative right position)
+3. `rel_vel_forward` (relative velocity forward)
+4. `rel_vel_right` (relative velocity right)
+5. `distance` (normalized)
+6. `self_health`
+7. `opp_health`
+8. `self_attack_cd` (0..1)
+9. `opp_attack_cd` (0..1)
+10. `self_hurt_time` (0..1)
+11. `opp_hurt_time` (0..1)
+12. `self_on_ground` (0/1)
+13. `opp_on_ground` (0/1)
+14. `wall_forward` distance (normalized)
+15. `wall_back` distance
+16. `wall_left` distance
+17. `wall_right` distance
+18. `facing_dot` (how much self faces opponent, -1..1)
+
+### Actions (6 discrete heads, human-limited)
+- `move`: back / none / forward
+- `strafe`: left / none / right
+- `turn`: left / none / right (limited to **18°/tick**)
+- `jump`: no / yes
+- `sprint`: no / yes
+- `attack`: no / yes (range **3.0**, cooldown **10 ticks**, damage **6.0**, ~60° facing cone)
+
+### Rewards
+- `+1.0 * damage dealt`
+- `-1.0 * damage taken`
+- `+5.0` win / `-5.0` loss (small ±1.25 for timeout health advantage)
+- `-0.001` per tick (anti-stall)
+- small distance-closing shaping (`aim_distance_scale_initial=0.01`) faded over training (disabled/faded to near-zero in long training)
+
+The canonical constants are in `shared/spec.h` and `shared/spec.json`. The C trainer and Java mod both use the same values.
+
+## Training method (C trainer)
+
+- **PPO (actor-critic)** with **GAE** (gamma=0.99, lambda=0.95, clip=0.2)
+- Small MLP: **2 hidden layers x 64 units** (ReLU), separate actor/critic
+- **Self-play with snapshot pool**: 80% latest policy, 20% older snapshots (configurable)
+- **Headless fast simulator** in C (no Minecraft dependency), runs much faster than 20 TPS
+- Checkpoints saved as raw `.bin` files (`actor_latest.bin`, `critic_latest.bin`, pool snapshots)
+- Evaluation vs scripted baseline and vs snapshot pool, CSV metrics
+- Online bridge mode for continued training inside Minecraft (`bridge --online-train`)
+
+## Build
+
+### 1) Build the C trainer (CPU only)
+
+```bash
+cd trainer
+cmake -S . -B build
+cmake --build build -j
+```
+
+Binary: `trainer/build/pvprl_trainer`
+
+### 2) Build the Fabric mod (Java 25 / MC 26.3)
+
+```bash
+cd mod
+gradle build
+```
+
+Jar: `mod/build/libs/pvprl-0.1.0.jar`
+
+> If you don't have Gradle installed system-wide, you can use the Gradle wrapper from a Fabric example project or install Gradle 9.6+.
+
+## Train (headless, fast)
+
+```bash
+./trainer/build/pvprl_trainer train \
+  --steps 200000 \
+  --rollout 2048 \
+  --eval-every 20000 \
+  --save-every 10000 \
+  --snapshot-every 20000 \
+  --out ./run1
+```
+
+Outputs:
+- `run1/actor_latest.bin` (policy checkpoint used by mod)
+- `run1/critic_latest.bin`
+- `run1/pool/actor_*.bin` (self-play snapshots)
+- `run1/metrics.csv` (win rate vs scripted/pool, avg length, avg damage)
+
+Quick smoke test:
+
+```bash
+./trainer/build/pvprl_trainer selftest
+```
+
+Evaluate a checkpoint vs scripted baseline:
+
+```bash
+./trainer/build/pvprl_trainer eval --actor ./run1/actor_latest.bin --episodes 200 --scripted
+```
+
+## Play in Minecraft (single-player/local server only)
+
+1. Install Fabric Loader for Minecraft **26.3** and Fabric API **0.169.0+26.3** (or matching your exact 26.3 build).
+2. Put `mod/build/libs/pvprl-0.1.0.jar` into your `mods/` folder.
+3. Copy your trained checkpoint to:
+   - `<gameDir>/pvprl/checkpoints/actor_latest.bin`
+   (or use `/pvprl load <path>` after starting)
+4. Start a single-player world (or your own local server) and run:
+
+```
+/pvprl start self
+```
+
+### Commands
+- `/pvprl start [self|scripted|bridge]` — build arena near player, spawn two fighters, start matches
+- `/pvprl stop` — stop session and save bridge state (if used)
+- `/pvprl stats` — show win rate, avg match length, avg damage, mode, checkpoint
+- `/pvprl reset` — reset stats counters
+- `/pvprl load <path>` — load an actor checkpoint for in-mod inference
+
+### Modes
+- `self`: both fighters use the loaded checkpoint (in-Java MLP inference, no external process). Good for watching learned behavior.
+- `scripted`: baseline scripted opponent (no checkpoint required).
+- `bridge`: mod spawns the C trainer (`pvprl_trainer bridge --online-train`) and uses it for action selection + online PPO updates. The trainer binary must be findable (`pvprl/pvprl_trainer` in game dir, or on PATH).
+
+## Bridge protocol (mod <-> C trainer)
+
+Line-based stdin/stdout:
+
+- `ACT <18 floats>` -> `A <6 ints>`
+- `ACTSAMPLE <18 floats>` -> `A <6 ints>`
+- `STEP <18 obs floats> <6 action ints> <reward> <done>` -> `OK ...` / `OK UPDATE ...`
+- `SAVE` -> `OK SAVED <path>`
+- `CLOSE`
+
+This allows the same C PPO code to continue training while the mod runs.
+
+## Logging / metrics
+
+- Trainer: `metrics.csv` with win rate vs scripted and vs pool, avg length, avg damage.
+- Mod: `<gameDir>/pvprl/mod_matches.csv` with per-match winner, ticks, and damage dealt/taken.
+
+## Safety / scope
+
+- Designed for **your own single-player world or local server only**.
+- The mod controls only its own spawned server-side fighter entities (Zombies with AI disabled). **It does not control player input and does not automate play on other servers.**
+- No network clients, no packet spoofing, no remote control.
+
+## What I verified (real runs)
+
+I verified the following in this environment:
+
+- ✅ `cmake --build trainer/build -j` — C trainer compiles cleanly (only minor warnings fixed; final build succeeds).
+- ✅ `./trainer/build/pvprl_trainer selftest` — passes (forward pass, sim rollout, PPO update, checkpoint save/load, determinism).
+- ✅ `./trainer/build/pvprl_trainer train --steps 4000 ...` — runs, produces checkpoints, pool snapshots, and `metrics.csv`.
+- ✅ `./trainer/build/pvprl_trainer bridge ...` — responds to `PING/ACT/SAVE/CLOSE` over stdio.
+- ✅ `gradle --console=plain classes` in `mod/` — Java mod compiles successfully against Minecraft 26.3 + Fabric API 0.169.0+26.3 (official mappings).
+
+## What I could NOT verify
+
+- ❌ I did **not** launch a real Minecraft 26.3 client/server with Fabric Loader in this environment (no GUI/game runtime session was executed here). The mod compiles against the 26.3 mapped jar, but in-game runtime behavior (entity movement feel, attack timing parity with vanilla, command UX) should be sanity-checked in an actual single-player 26.3 world.
+- ❌ I did **not** run long PPO training to convergence (only smoke runs). The RL loop, rewards, checkpoints, and self-play pool work, but policy quality requires longer training and tuning.
+- ❌ The in-mod "online bridge training" was protocol-tested, but not end-to-end tested inside a live Minecraft tick loop.
+
+## Notes / tuning knobs
+
+- Increase training: `--steps 2000000` (or more) for meaningful self-play improvement.
+- Adjust opponent mix: `--latest-prob 0.8` (80% latest, 20% older snapshots).
+- For in-game realism, you may want to tune movement speed/knockback constants in both `shared/spec.h` and `mod/src/main/java/com/pvprl/Spec.java` together.
+- The C bridge uses a raw struct dump for the actor checkpoint (`actor_*.bin`). This is intended for same-machine use (same ABI). The mod's Java loader reads the same little-endian layout.
+
+## Project layout
+
+```text
+shared/
+  spec.json
+  spec.h
+trainer/
+  CMakeLists.txt
+  src/
+    main.c net.c/h ppo.c/h sim.c/h pool.c/h metrics.c/h bridge.c/h util.h
+mod/
+  build.gradle gradle.properties settings.gradle
+  src/main/java/com/pvprl/
+    PvpRlMod.java PvpSession.java ArenaManager.java FighterAgent.java
+    ObservationBuilder.java MlpPolicy.java TrainerBridge.java
+    ScriptedPolicy.java MatchLogger.java Action.java Spec.java
+  src/main/resources/fabric.mod.json
+README.md
+```

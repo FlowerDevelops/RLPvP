@@ -1,0 +1,21 @@
+# Build outputs
+/trainer/build/
+/mod/build/
+/mod/.gradle/
+**/.gradle/
+/build/
+
+# Training outputs / checkpoints (generated)
+/run1/
+/checkpoints/
+*.csv
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
