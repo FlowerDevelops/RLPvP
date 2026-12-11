@@ -19,6 +19,12 @@ import java.util.Locale;
  * Runs once per client tick (normal 20 ticks/sec game speed) and drives the
  * real key mappings, so movement uses vanilla physics/speeds. Works on any
  * server/world; no server restrictions.
+ * Observation frame: MC is left-handed (x east, z south) while the trainer sim
+ * uses a math frame (x right, z up). The sim frame maps onto MC via an X-mirror,
+ * under which the training-consistent observation is the physical FPS-relative
+ * one: forward=(-sin(mcYaw),cos(mcYaw)), right=(-fwd.z,fwd.x), and turn bins
+ * ADD to MC yaw. (Using negated yaw flips rel_right/rel_vel_right signs and
+ * makes the bot strafe wrong and oscillate when turning.)
  * NOTE: forgetting to set key mappings (e.g. only setting player.input.keyPresses
  * at END_CLIENT_TICK) does not move the player, because KeyboardInput.tick()
  * rebuilds keyPresses from the key mappings every tick.
@@ -168,12 +174,11 @@ public final class PlayerController {
     private float[] buildObservation(LocalPlayer self, LivingEntity opp) {
         float[] out = new float[Spec.OBS_DIM];
 
-        float yawDeg = -self.getYRot(); // internal sim yaw (MC yaw is its negation)
-        double yawRad = Math.toRadians(yawDeg);
-        double fx = Math.sin(yawRad);
+        double yawRad = Math.toRadians(self.getYRot());
+        double fx = -Math.sin(yawRad); // physical MC forward
         double fz = Math.cos(yawRad);
-        double rx = fz;
-        double rz = -fx;
+        double rx = -fz;               // physical MC right
+        double rz = fx;
 
         Vec3 sp = self.position();
         Vec3 op = opp.position();
@@ -220,7 +225,7 @@ public final class PlayerController {
         // Turn (quantized mouse/aim yaw deltas)
         float yaw = player.getYRot();
         int t = Math.max(0, Math.min(4, action.turn()));
-        yaw -= Spec.TURN_BINS_DEG[t]; // internal += bin  <=>  MC yaw -= bin
+        yaw += Spec.TURN_BINS_DEG[t]; // sim yaw == MC yaw under the X-mirror mapping
         player.setYRot(yaw);
         player.setYHeadRot(yaw);
 
@@ -245,8 +250,8 @@ public final class PlayerController {
             double dx = target.getX() - player.getX();
             double dz = target.getZ() - player.getZ();
             double dist = Math.sqrt(dx * dx + dz * dz);
-            double yawRad = Math.toRadians(-player.getYRot());
-            double fx = Math.sin(yawRad);
+            double yawRad = Math.toRadians(player.getYRot());
+            double fx = -Math.sin(yawRad);
             double fz = Math.cos(yawRad);
             double dot = dist > 1e-5 ? (dx / dist) * fx + (dz / dist) * fz : -1;
             if (dist <= Spec.ATTACK_RANGE + 0.6 && dot > 0.2 && mc.gameMode != null) {
