@@ -4,6 +4,9 @@
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
+#ifdef PVPRL_OMP
+#include <omp.h>
+#endif
 
 void rollout_init(Rollout *r, int capacity){
     memset(r,0,sizeof(*r));
@@ -59,6 +62,41 @@ static void shuffle_int(int *arr, int n, unsigned int *seed){
     }
 }
 
+/* Per-sample PPO gradient coefficient.
+ * Net effect of the original clipped-surrogate logic:
+ *   coeff = ratio*adv, zeroed when the ratio is outside the clip range
+ *   in the direction the advantage would push it further out. */
+static float ppo_grad_coeff(const ForwardCache *cache, const int *act, float adv, float old_logp,
+                            const PPOConfig *cfg, float *use_surr_out, float *entropy_out){
+    float new_logp = 0.f, entropy = 0.f;
+    const float *probs_arr[6] = {cache->prob_move,cache->prob_strafe,cache->prob_turn,cache->prob_jump,cache->prob_sprint,cache->prob_attack};
+    const int ns[6] = {ACT_MOVE_N,ACT_STRAFE_N,ACT_TURN_N,ACT_JUMP_N,ACT_SPRINT_N,ACT_ATTACK_N};
+    for(int h=0;h<6;h++){
+        new_logp += logf(fmaxf(probs_arr[h][act[h]],1e-8f));
+        float e=0.f; for(int j=0;j<ns[h];j++){ float pp=probs_arr[h][j]; if(pp>1e-8f) e -= pp*logf(pp);} entropy+=e;
+    }
+    float ratio = expf(new_logp - old_logp);
+    float surr1 = ratio * adv;
+    float surr2 = clampf(ratio, 1.0f - cfg->clip_eps, 1.0f + cfg->clip_eps) * adv;
+    *use_surr_out = fminf(surr1, surr2);
+    *entropy_out = entropy;
+    if((adv > 0.f && ratio > 1.0f + cfg->clip_eps) || (adv < 0.f && ratio < 1.0f - cfg->clip_eps)) return 0.f;
+    return ratio * adv;
+}
+
+#ifdef PVPRL_OMP
+static void add_actor_grad(ActorGrad *dst, const ActorGrad *src){
+    float *d = (float*)dst; const float *s_ = (const float*)src;
+    size_t n = sizeof(ActorGrad)/sizeof(float);
+    for(size_t i=0;i<n;i++) d[i] += s_[i];
+}
+static void add_critic_grad(CriticGrad *dst, const CriticGrad *src){
+    float *d = (float*)dst; const float *s_ = (const float*)src;
+    size_t n = sizeof(CriticGrad)/sizeof(float);
+    for(size_t i=0;i<n;i++) d[i] += s_[i];
+}
+#endif
+
 void ppo_update(Actor *actor, Critic *critic, Rollout *r, const PPOConfig *cfg, unsigned int *seed,
                 float *out_policy_loss, float *out_value_loss, float *out_entropy){
     int T = r->count;
@@ -70,6 +108,17 @@ void ppo_update(Actor *actor, Critic *critic, Rollout *r, const PPOConfig *cfg, 
     int mb = cfg->minibatch > 0 ? cfg->minibatch : T;
     if(mb > T) mb = T;
 
+#ifdef PVPRL_OMP
+    int nthr = omp_get_max_threads();
+    if(nthr < 1) nthr = 1;
+    if(nthr > 64) nthr = 64;
+    ActorGrad *ags = (ActorGrad*)calloc((size_t)nthr, sizeof(ActorGrad));
+    CriticGrad *cgs = (CriticGrad*)calloc((size_t)nthr, sizeof(CriticGrad));
+    if(!ags || !cgs){ free(ags); free(cgs); ags=NULL; cgs=NULL; nthr=1; }
+#else
+    int nthr = 1;
+#endif
+
     for(int epoch=0; epoch<cfg->epochs; epoch++){
         shuffle_int(idx, T, seed);
         for(int start=0; start < T; start += mb){
@@ -78,70 +127,70 @@ void ppo_update(Actor *actor, Critic *critic, Rollout *r, const PPOConfig *cfg, 
             ActorGrad ag; CriticGrad cg;
             actor_grad_zero(&ag); critic_grad_zero(&cg);
             float mb_pl=0.f, mb_vl=0.f, mb_ent=0.f;
-            for(int k=start; k<end; k++){
-                int i = idx[k];
-                float *obs = &r->obs[(size_t)i*OBS_DIM];
-                int *act = &r->actions[(size_t)i*ACT_HEADS];
-                float adv = r->advs[i];
-                float old_logp = r->logps[i];
-                float ret = r->returns[i];
 
-                /* compute new logp and entropy */
-                float new_logp=0.f, entropy=0.f;
-                ForwardCache cache;
-                actor_forward(actor, obs, &cache);
-                /* evaluate action logp */
-                const float *probs_arr[6] = {cache.prob_move,cache.prob_strafe,cache.prob_turn,cache.prob_jump,cache.prob_sprint,cache.prob_attack};
-                int ns[6] = {ACT_MOVE_N,ACT_STRAFE_N,ACT_TURN_N,ACT_JUMP_N,ACT_SPRINT_N,ACT_ATTACK_N};
-                for(int h=0;h<6;h++){ new_logp += logf(fmaxf(probs_arr[h][act[h]],1e-8f));
-                    float e=0.f; for(int j=0;j<ns[h];j++){ float p=probs_arr[h][j]; if(p>1e-8f) e -= p*logf(p);} entropy+=e; }
-
-                float ratio = expf(new_logp - old_logp);
-                float surr1 = ratio * adv;
-                float clipped_ratio = clampf(ratio, 1.0f - cfg->clip_eps, 1.0f + cfg->clip_eps);
-                float surr2 = clipped_ratio * adv;
-                float use_surr = fminf(surr1, surr2);
-                /* PPO gradient: we want to maximize min(surr1,surr2).
-                 * For the clipped case where surr2 is worse, gradient is zero.
-                 * Also clamp when ratio is outside clip and adv pushes further out. */
-                float adv_coeff = adv;
-                int clipped = (surr2 < surr1);
-                if(clipped){
-                    /* if clipped, gradient through ratio is zero when it would go further out */
-                    if((adv > 0.f && ratio > 1.0f + cfg->clip_eps) || (adv < 0.f && ratio < 1.0f - cfg->clip_eps)){
-                        adv_coeff = 0.f;
-                    } else {
-                        adv_coeff = adv; /* still inside clipped region but surr2 smaller (edge) */
+#ifdef PVPRL_OMP
+            int use_parallel = (ags != NULL && bsz >= 128);
+#else
+            int use_parallel = 0;
+#endif
+            if(use_parallel){
+                /* Weights are frozen for the whole minibatch (applied below), so
+                 * per-sample gradients are independent and can be computed in
+                 * parallel into per-thread buffers, then summed. Same math as
+                 * the sequential path up to float summation order. */
+#ifdef PVPRL_OMP
+#pragma omp parallel reduction(+:mb_pl,mb_vl,mb_ent)
+                {
+                    int tid = omp_get_thread_num();
+                    if(tid >= nthr) tid = nthr - 1;
+                    actor_grad_zero(&ags[tid]);
+                    critic_grad_zero(&cgs[tid]);
+#pragma omp for schedule(static)
+                    for(int k=start; k<end; k++){
+                        int i = idx[k];
+                        float *obs = &r->obs[(size_t)i*OBS_DIM];
+                        int *act = &r->actions[(size_t)i*ACT_HEADS];
+                        ForwardCache cache;
+                        actor_forward(actor, obs, &cache);
+                        float use_surr=0.f, entropy=0.f;
+                        float grad_coeff = ppo_grad_coeff(&cache, act, r->advs[i], r->logps[i], cfg, &use_surr, &entropy);
+                        float lp2=0.f, ent2=0.f;
+                        actor_backward(actor, &cache, act, grad_coeff, &ags[tid], &lp2, &ent2);
+                        float v=0.f, vloss=0.f;
+                        critic_backward(critic, obs, r->returns[i], &cgs[tid], &v, &vloss);
+                        mb_pl += -use_surr;
+                        mb_vl += vloss;
+                        mb_ent += entropy;
                     }
                 }
-                /* Note: our actor_backward adds adv_coeff * dlogp. That corresponds to gradient of adv_coeff*logp.
-                 * For unclipped: d/dtheta ratio*adv = ratio*adv*dlogp => coeff = ratio*adv. */
-                float grad_coeff = (adv_coeff == 0.f) ? 0.f : (ratio * adv_coeff);
-                /* But if clipped and we decided to zero, keep zero. */
-                if(clipped && ((adv > 0.f && ratio > 1.0f + cfg->clip_eps) || (adv < 0.f && ratio < 1.0f - cfg->clip_eps))){
-                    grad_coeff = 0.f;
-                } else {
-                    grad_coeff = ratio * adv; /* standard PPO policy grad uses ratio*adv */
-                    /* if surr2 was the min and ratio is clipped in the "bad" direction, zero gradient */
-                    if(adv > 0.f && ratio > 1.0f + cfg->clip_eps) grad_coeff = 0.f;
-                    if(adv < 0.f && ratio < 1.0f - cfg->clip_eps) grad_coeff = 0.f;
+                for(int t=0;t<nthr;t++){ add_actor_grad(&ag, &ags[t]); add_critic_grad(&cg, &cgs[t]); }
+#endif
+            } else {
+                for(int k=start; k<end; k++){
+                    int i = idx[k];
+                    float *obs = &r->obs[(size_t)i*OBS_DIM];
+                    int *act = &r->actions[(size_t)i*ACT_HEADS];
+                    ForwardCache cache;
+                    actor_forward(actor, obs, &cache);
+                    float use_surr=0.f, entropy=0.f;
+                    float grad_coeff = ppo_grad_coeff(&cache, act, r->advs[i], r->logps[i], cfg, &use_surr, &entropy);
+                    float lp2=0.f, ent2=0.f;
+                    actor_backward(actor, &cache, act, grad_coeff, &ag, &lp2, &ent2);
+                    float v=0.f, vloss=0.f;
+                    critic_backward(critic, obs, r->returns[i], &cg, &v, &vloss);
+                    mb_pl += -use_surr;
+                    mb_vl += vloss;
+                    mb_ent += entropy;
                 }
-
-                float lp2=0.f, ent2=0.f;
-                actor_backward(actor, &cache, act, grad_coeff, &ag, &lp2, &ent2);
-
-                float v=0.f, vloss=0.f;
-                critic_backward(critic, obs, ret, &cg, &v, &vloss);
-
-                mb_pl += -use_surr; /* report loss (negative objective) */
-                mb_vl += vloss;
-                mb_ent += entropy;
             }
             actor_apply(actor, &ag, cfg->lr_actor, cfg->grad_clip, bsz);
             critic_apply(critic, &cg, cfg->lr_critic, cfg->grad_clip, bsz);
             total_pl += mb_pl; total_vl += mb_vl; total_ent += mb_ent; total_n += bsz;
         }
     }
+#ifdef PVPRL_OMP
+    free(ags); free(cgs);
+#endif
     free(idx);
     if(total_n<=0) total_n=1;
     *out_policy_loss = total_pl / total_n;

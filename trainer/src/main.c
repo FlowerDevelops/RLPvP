@@ -263,8 +263,19 @@ static int cmd_train(int argc, char **argv){
     if(cfg.resume){
         if(actor_load(&actor,cfg.resume)==0) fprintf(stderr,"[train] resumed actor from %s\n", cfg.resume);
         else fprintf(stderr,"[train] could not resume %s, starting fresh\n", cfg.resume);
+        /* Prefer sibling critic_latest.bin (written by train saves); fall back to "<resume>.critic". */
         char cp[760]; snprintf(cp,sizeof(cp), "%s.critic", cfg.resume);
-        critic_load(&critic, cp);
+        {
+            char dir_cp[700];
+            const char *slash = strrchr(cfg.resume, '/');
+            if(slash){
+                size_t dlen = (size_t)(slash - cfg.resume);
+                snprintf(dir_cp,sizeof(dir_cp), "%.*s/critic_latest.bin", (int)dlen, cfg.resume);
+                if(critic_load(&critic, dir_cp)!=0) critic_load(&critic, cp);
+            } else {
+                if(critic_load(&critic, "critic_latest.bin")!=0) critic_load(&critic, cp);
+            }
+        }
     }
 
     SnapshotPool pool; pool_init(&pool, pool_dir);
@@ -310,6 +321,8 @@ static int cmd_train(int argc, char **argv){
             actor_save(&actor,p);
             char cp[700]; snprintf(cp,sizeof(cp),"%s/critic_latest.bin", cfg.out_dir);
             critic_save(&critic,cp);
+            char cp2[760]; snprintf(cp2,sizeof(cp2),"%s.critic", p);
+            critic_save(&critic,cp2);
             printf("[train] checkpoint saved %s\n", p);
             next_save += cfg.save_every;
         }
@@ -324,6 +337,7 @@ static int cmd_train(int argc, char **argv){
     actor_save(&actor,p);
     char cp[700]; snprintf(cp,sizeof(cp),"%s/critic_latest.bin", cfg.out_dir);
     critic_save(&critic,cp);
+    { char cp2[760]; snprintf(cp2,sizeof(cp2),"%s.critic", p); critic_save(&critic,cp2); }
     pool_add(&pool, &actor, total_steps);
     char metrics_path[700]; snprintf(metrics_path,sizeof(metrics_path), "%s/metrics.csv", cfg.out_dir);
     if(g_stop) printf("[train] stopping (signal).\n");
