@@ -121,9 +121,9 @@
  * REW_COMBO_WINDOW_TICKS without taking damage; each level beyond the first
  * pays per-level (capped). Crits break the combo -- sustained grounded
  * pressure is its own payoff path, and it pays more than blind crit spam. */
-#define REW_COMBO_BONUS_PER_LEVEL 3.0f
-#define REW_COMBO_WINDOW_TICKS 60
-#define REW_COMBO_MAX_LEVEL 6
+#define REW_COMBO_BONUS_PER_LEVEL 10.0f
+#define REW_COMBO_WINDOW_TICKS 80
+#define REW_COMBO_MAX_LEVEL 8
 /* Aim jitter: penalize yaw-step changes scaled by REW_TURN_JITTER_SCALE
  * (step change / max bin, clamped 0..1). Steady tracking costs ~0; rapid
  * direction flips (the jittery aim) cost per flip. */

@@ -99,9 +99,9 @@ public final class Spec {
     public static final float REW_DODGE_BONUS = 2.5f;        // opponent swung and missed at near-striking range after your recent hit
     public static final float REW_PATIENT_HIT_BONUS = 1.0f;  // landed hit with no early presses during preceding cooldown
     public static final float REW_WAIT_READY_BONUS = 0.02f;  // per tick waiting on cooldown in range facing opponent, not pressing
-    public static final float REW_COMBO_BONUS_PER_LEVEL = 3.0f; // consecutive grounded untouched hits within the combo window (crits break it)
-    public static final int REW_COMBO_WINDOW_TICKS = 60;
-    public static final int REW_COMBO_MAX_LEVEL = 6;
+    public static final float REW_COMBO_BONUS_PER_LEVEL = 10.0f; // consecutive grounded untouched hits within the combo window (crits break it)
+    public static final int REW_COMBO_WINDOW_TICKS = 80;
+    public static final int REW_COMBO_MAX_LEVEL = 8;
     public static final float REW_DODGE_RANGE_MARGIN = 1.0f;
     public static final float REW_WIN_HEALTH_BONUS_MAX = 2.0f; // kill-win bonus scaled by remaining health
     public static final float REW_FLAWLESS_WIN_BONUS = 3.0f;   // win having taken no damage all episode

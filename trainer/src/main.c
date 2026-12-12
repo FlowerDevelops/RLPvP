@@ -551,8 +551,8 @@ static int cmd_selftest(void){
         }
         printf("rewards combo: hit1=%.3f hit2=%.3f hit3=%.3f combo=%d\n", hit_ra[0],hit_ra[1],hit_ra[2],sim.a.combo);
         REW_CHECK(sim.a.combo==3, "three untouched hits build combo of 3");
-        REW_CHECK(hit_ra[1]-hit_ra[0]>3.9f && hit_ra[1]-hit_ra[0]<4.1f, "second hit: patient + combo level 2");
-        REW_CHECK(hit_ra[2]-hit_ra[1]>2.9f && hit_ra[2]-hit_ra[1]<3.1f, "third hit: combo escalates by one level");
+        REW_CHECK(hit_ra[1]-hit_ra[0]>10.9f && hit_ra[1]-hit_ra[0]<11.1f, "second hit: patient + combo level 2");
+        REW_CHECK(hit_ra[2]-hit_ra[1]>9.9f && hit_ra[2]-hit_ra[1]<10.1f, "third hit: combo escalates by one level");
         /* break: B (now facing A) hits A once */
         sim.b.yaw_deg=-90.f; sim.b.attack_cd=0;
         rw_idle(aa,0); rw_idle(ab,1);
@@ -570,7 +570,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards combo_break: post_break_hit=%.3f combo=%d\n", ra, sim.a.combo);
         REW_CHECK(sim.a.combo==1, "first hit after break restarts combo at 1");
-        REW_CHECK(hit_ra[2]-ra>5.9f && hit_ra[2]-ra<6.1f, "post-break hit loses exactly the combo level-3 bonus");
+        REW_CHECK(hit_ra[2]-ra>19.9f && hit_ra[2]-ra<20.1f, "post-break hit loses exactly the combo level-3 bonus");
 
         /* 6v. crits don't build combos: two falling crits in a row leave the
          * combo at 0 and pay no combo bonus; a grounded hit after them still
