@@ -85,7 +85,7 @@ public final class Spec {
     public static final float REW_TAKEOFF_COST = 1.0f;        // every takeoff: jumping must earn its keep
     public static final float REW_JUMP_FAIL_PENALTY = 0.75f;  // setup connected non-crit or expired unconnected
     public static final float REW_RANGE_PENALTY = 0.01f;      // per tick while opponent out of striking range
-    public static final float REW_SPRINT_CLOSE_BONUS = 0.03f; // per tick sprinting toward opponent while closing out-of-range distance
+    public static final float REW_SPRINT_CLOSE_BONUS = 0.06f; // per tick sprinting while actually closing distance
     public static final float REW_STRAFE_STUCK_PENALTY = 0.02f; // per tick holding one strafe direction while engaged, past grace streak
     public static final int REW_STRAFE_STUCK_TICKS = 30;
     public static final float REW_WHiff_PENALTY = 0.5f;      // swing consumed cooldown but dealt no damage

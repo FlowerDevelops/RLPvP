@@ -363,10 +363,11 @@ void sim_step(Sim *s, const int act_a[ACT_HEADS], const int act_b[ACT_HEADS], fl
     /* Staying out of striking range bleeds: closing distance is always worth
      * something, so passivity at range is never free. */
     if(dist_now>ATTACK_RANGE){ ra -= REW_RANGE_PENALTY; rb -= REW_RANGE_PENALTY; }
-    /* Sprinting toward the opponent while closing out-of-range distance
-     * pays per tick (gated on actually closing, so orbiting cannot farm it). */
-    if(s->a.sprint_active && dist_now>ATTACK_RANGE && (prev_dist-dist_now)>0.05f) ra += REW_SPRINT_CLOSE_BONUS;
-    if(s->b.sprint_active && dist_now>ATTACK_RANGE && (prev_dist-dist_now)>0.05f) rb += REW_SPRINT_CLOSE_BONUS;
+    /* Sprinting while actually closing distance pays (gated on closing so
+     * orbiting/circling can't farm it). Applies at any range so the policy
+     * learns to sprint-approach and pressure, not just walk. */
+    if(s->a.sprint_active && (prev_dist-dist_now)>0.05f) ra += REW_SPRINT_CLOSE_BONUS;
+    if(s->b.sprint_active && (prev_dist-dist_now)>0.05f) rb += REW_SPRINT_CLOSE_BONUS;
 
     /* Landing a hit: flat bonus per hit, on top of the per-damage reward. */
     if(dmg_a>0.f) ra += REW_HIT_BONUS;

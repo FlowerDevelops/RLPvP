@@ -671,7 +671,7 @@ static int cmd_selftest(void){
         sim_step(&sim,aa,ab,&ra,&rb);
         printf("rewards sprint_close: walk=%.3f sprint=%.3f sprint_active=%d\n", ra_walk, ra, sim.a.sprint_active);
         REW_CHECK(sim.a.sprint_active==1, "sprint forward engages sprint_active (control)");
-        REW_CHECK(ra-ra_walk>0.025f && ra-ra_walk<0.035f, "sprinting while closing pays sprint-close bonus");
+        REW_CHECK(ra-ra_walk>0.055f && ra-ra_walk<0.065f, "sprinting while closing pays sprint-close bonus");
     }
 #undef REW_CHECK
 

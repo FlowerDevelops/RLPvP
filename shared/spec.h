@@ -98,11 +98,10 @@
  * distance is always worth something (never fades), so a passive policy
  * cannot idle at range for free. */
 #define REW_RANGE_PENALTY 0.01f
-/* Sprint-closing: per tick spent sprinting toward the opponent while out of
- * striking range and actually closing -- sprinting to engage must pay, or
- * the greedy policy never sprints (its only effects in combat states are
- * blocking crits and rushing into damage). */
-#define REW_SPRINT_CLOSE_BONUS 0.03f
+/* Sprint-closing: per tick spent sprinting while actually closing distance.
+ * Sprinting to engage/pressure must pay, or the policy never sprints (it also
+ * blocks crits, so without this incentive it stays off). */
+#define REW_SPRINT_CLOSE_BONUS 0.06f
 /* Stuck strafing: holding one strafe direction while engaged is timed and
  * exploitable -- penalized per tick beyond a grace streak. */
 #define REW_STRAFE_STUCK_PENALTY 0.02f

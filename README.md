@@ -82,7 +82,7 @@ Looked up from Fabric's official pages:
 - small ±1.25 for timeout health advantage (timeout wins get no kill-win bonuses)
 - `-0.001` per tick (anti-stall)
 - `-0.01`/tick while the opponent is out of striking range (`REW_RANGE_PENALTY`, never fades) plus small distance-closing shaping: the aim bonus (`aim_distance_scale_initial=0.01`) fades over training, but base approach shaping never does — passivity at range is never free
-- `+0.03`/tick for sprinting toward the opponent while actually closing out-of-range distance (`REW_SPRINT_CLOSE_BONUS`, gated on closing so orbiting can't farm it) — sprinting to engage must pay, or greedy deployment never sprints
+- `+0.06`/tick for sprinting while actually closing distance (`REW_SPRINT_CLOSE_BONUS`, gated on closing so orbiting can't farm it) — sprinting to engage/pressure must pay, or the policy never sprints
 - `-0.02`/tick for holding one strafe direction past 30 ticks while engaged (`REW_STRAFE_STUCK_PENALTY`) — one-way orbiting is predictable; flips reset the streak
 
 The canonical constants are in `shared/spec.h` and `shared/spec.json`. The C trainer and Java mod both use the same values.

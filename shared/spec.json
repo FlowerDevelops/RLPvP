@@ -47,7 +47,7 @@
     "takeoff_cost": 1.0,
     "jump_fail_penalty": 0.75,
     "range_penalty": 0.01,
-    "sprint_close_bonus": 0.03,
+    "sprint_close_bonus": 0.06,
     "strafe_stuck_penalty": 0.02,
     "strafe_stuck_ticks": 30,
     "whiff_penalty": 0.5,
